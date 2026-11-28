@@ -18,6 +18,13 @@ class AlertArbiterTest {
         assertTrue(b.evaluate(AlertCandidate(AlertSource.FUEL_HINT, "FUEL#1", 0.5), 1 * min, false).fire)
     }
 
+    @Test fun `a wall warning holds other alerts back only briefly`() {
+        val a = AlertArbiter(); a.recordFired(AlertSource.WALL, "WALL#r#1000", 0.18, 0)
+        assertEquals("gap:WALL", a.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 0.5), 10_000, false).suppressedBy)
+        assertTrue(a.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 0.5), 1 * min, false).fire)
+        assertTrue(a.evaluate(AlertCandidate(AlertSource.FUEL_HINT, "FUEL#1", 0.5), 1 * min, false).fire)
+    }
+
     @Test fun `pacing and W' keep the gap after any alert, whatever its priority`() {
         val a = AlertArbiter(); a.recordExternal(AlertSource.FUEL_TIME, 0)
         assertEquals("gap:FUEL_TIME", a.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 0.5), 1 * min, false).suppressedBy)

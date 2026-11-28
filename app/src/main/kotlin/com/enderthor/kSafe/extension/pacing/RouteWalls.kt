@@ -22,18 +22,19 @@ object RouteWalls {
     private const val MERGE_GAP_M = 100.0
     /** Start / end trimmed to where the slope really is steep (the windows overhang flat ground). */
     private const val EDGE_GRADE_PCT = 10.0
+    private const val MAX_PLAUSIBLE_GRADE_PCT = 40.0
 
     fun detect(p: ElevationProfile): List<Wall> {
         val spans = ArrayList<DoubleArray>()   // [from, to, windowGrade]
-        var a = 0.0
-        while (a + SHORT_WINDOW_M <= p.totalM) {
-            val g50 = grade(p, a, a + SHORT_WINDOW_M)
-            if (g50 >= SHORT_GRADE_PCT) spans += doubleArrayOf(a, a + SHORT_WINDOW_M, g50)
+        for (a in windowStarts(p)) {
+            if (a + SHORT_WINDOW_M <= p.totalM) {
+                val g50 = grade(p, a, a + SHORT_WINDOW_M)
+                if (g50 >= SHORT_GRADE_PCT) spans += doubleArrayOf(a, a + SHORT_WINDOW_M, g50)
+            }
             if (a + LONG_WINDOW_M <= p.totalM) {
                 val g100 = grade(p, a, a + LONG_WINDOW_M)
                 if (g100 >= LONG_GRADE_PCT) spans += doubleArrayOf(a, a + LONG_WINDOW_M, g100)
             }
-            a += STEP_M
         }
         if (spans.isEmpty()) return emptyList()
         spans.sortBy { it[0] }
@@ -44,7 +45,19 @@ object RouteWalls {
             else { out += wall(p, from, to); from = s[0]; to = s[1] }
         }
         out += wall(p, from, to)
-        return out
+        // A one-point jump (bridge, tunnel, cliff edge in the data) is not a ridden ramp.
+        return out.filter { it.avgGradePct <= MAX_PLAUSIBLE_GRADE_PCT }
+    }
+
+    /** The 10 m grid plus every window edge on a profile point: on a piecewise-linear profile the steepest window
+     *  of a given length has an edge on a point, so an off-grid ramp is never averaged under its threshold. */
+    private fun windowStarts(p: ElevationProfile): DoubleArray {
+        val bp = p.breakpoints
+        val out = ArrayList<Double>((p.totalM / STEP_M).toInt() + 3 * bp.size + 1)
+        var a = 0.0
+        while (a < p.totalM) { out += a; a += STEP_M }
+        for (d in bp) { out += d; out += d - SHORT_WINDOW_M; out += d - LONG_WINDOW_M }
+        return out.filter { it >= 0.0 }.sorted().toDoubleArray()
     }
 
     private fun wall(p: ElevationProfile, from: Double, to: Double): Wall {

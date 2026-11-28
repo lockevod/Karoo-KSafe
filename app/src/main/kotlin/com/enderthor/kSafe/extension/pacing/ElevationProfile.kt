@@ -4,6 +4,8 @@ package com.enderthor.kSafe.extension.pacing
 class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleArray) {
     init { require(distM.size == eleM.size && distM.size >= 2) }
     val totalM: Double get() = distM.last()
+    /** Profile point distances (do not mutate). */
+    internal val breakpoints: DoubleArray get() = distM
 
     fun eleAt(d: Double): Double {
         if (d <= distM[0]) return eleM[0]

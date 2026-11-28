@@ -24,7 +24,6 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class PacingView(val state: PacingState, val recoverW: Boolean, val wPct: Double?, val trusted: Boolean, val nextBlockKm: Double?, val hasPower: Boolean = true,
@@ -86,7 +85,9 @@ class PacingManager(
     private var rejoinActive = false
     internal var blocks: List<ClimbBlock> = emptyList(); private set
     internal var walls: List<Wall> = emptyList(); private set
-    private val wallsWarned = HashSet<Long>()
+    private val wallsWarned = HashSet<String>()
+    /** Route identity in wall keys: a wall at the same distance on another route is another wall. */
+    private var wallRouteId = ""
     private var blocksAtMs: Long? = null   // null = recompute on the next tick (never a MIN_VALUE sentinel: now - MIN overflows)
 
     // Sensors
@@ -250,6 +251,7 @@ class PacingManager(
             profile = ElevationProfile.fromKaroo(state.routeElevationPolyline)?.let { if (state.reversed) it.reversed() else it }
             karooClimbs = state.climbs
             walls = profile?.let { RouteWalls.detect(it) } ?: emptyList()
+            wallRouteId = "${state.routePolyline.hashCode()}${if (state.reversed) "r" else ""}"
             calibLogger?.log(Event.PACE_WALL) {
                 "phase=route,n=${walls.size},walls=" + walls.take(12).joinToString(";") { w ->
                     "${w.key}:${f(w.lengthM, 0)}:${f(w.avgGradePct)}:${f(w.maxGradePct)}" }
@@ -273,12 +275,18 @@ class PacingManager(
      */
     private fun mergeKarooClimbs(prev: List<Climb>, live: List<Climb>): List<Climb> {
         if (live.isEmpty()) return prev
-        val reachedM = projector?.lastGoodM ?: return live
+        // The projector moves only every 5–30 s: add what the odometer has ridden since its last good position.
+        val reachedM = projector?.let { pr -> pr.lastGoodM?.let { it + (odometerM - pr.lastGoodOdoM).coerceAtLeast(0.0) } }
         val kept = prev.filter { c ->
-            c.startDistance <= reachedM + CLIMB_REACHED_SLACK_M && live.none { abs(it.startDistance - c.startDistance) < 1.0 }
+            // A live climb over the same stretch replaces it (a shifted re-emit is not a second climb). Position
+            // unknown: keep it; a revision the Karoo really meant overlaps its replacement and goes above.
+            live.none { overlaps(it, c) } && (reachedM == null || c.startDistance <= reachedM + CLIMB_REACHED_SLACK_M)
         }
         return (kept + live).sortedBy { it.startDistance }
     }
+
+    private fun overlaps(a: Climb, b: Climb) =
+        a.startDistance < b.startDistance + b.length && b.startDistance < a.startDistance + a.length
 
     /** Field compare, no polyline concatenation; String == short-circuits on identity and length. */
     private fun sameGeometry(a: OnNavigationState.NavigationState.NavigatingRoute?, b: OnNavigationState.NavigationState.NavigatingRoute) =
@@ -417,6 +425,8 @@ class PacingManager(
 
     internal var tickHook: (() -> Unit)? = null  // test seam: force a tick failure
 
+    private fun wallKey(w: Wall) = "WALL#$wallRouteId#${w.key}"
+
     /** The 5 s pass between ticks: position only, then the steep-wall lookahead. */
     internal fun wallCheck() {
         if (walls.isEmpty()) return
@@ -429,12 +439,13 @@ class PacingManager(
     /** Warns once per wall when it is ≤ [WALL_LEAD_S] ahead at the current speed (or ≤ [WALL_LEAD_MIN_M] when slow),
      *  never once the rider is on it. Shadow (not live) logs would_alert only, like every pacing candidate. */
     private fun evaluateWall(pos: Double, now: Long) {
-        val w = walls.firstOrNull { it.key !in wallsWarned && it.startM - pos >= WALL_TOO_LATE_M } ?: return
+        val w = walls.firstOrNull { wallKey(it) !in wallsWarned && it.startM - pos >= WALL_TOO_LATE_M } ?: return
         val distM = w.startM - pos
         val secs = if (lastSpeedKmh > 1.0) distM / (lastSpeedKmh / 3.6) else Double.POSITIVE_INFINITY
         if (!movingAt(now) || distM > WALL_LEAD_MAX_M || (secs > WALL_LEAD_S && distM > WALL_LEAD_MIN_M)) return
-        wallsWarned += w.key
-        val c = AlertCandidate(AlertSource.WALL, "WALL#${w.key}", w.maxGradePct / 100.0)
+        val key = wallKey(w)
+        wallsWarned += key
+        val c = AlertCandidate(AlertSource.WALL, key, w.maxGradePct / 100.0)
         evaluatedCandidateKeys += c.key
         val v = arbiter.evaluate(c, now, emergencyActive || emergencyProbe())
         val shown = liveAlerts && v.fire && alertSink?.invoke(PacingAlert(AlertSource.WALL, null, c.key, distM / 1000.0,

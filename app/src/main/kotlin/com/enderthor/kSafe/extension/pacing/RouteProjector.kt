@@ -13,7 +13,8 @@ data class RoutePos(val distanceM: Double?, val reason: PosReason)
  */
 class RouteProjector(val path: PolylinePath) {
     var lastGoodM: Double? = null; private set
-    private var lastGoodOdoM = 0.0
+    /** Odometer at [lastGoodM]: with the current odometer, how far the rider has gone since. */
+    var lastGoodOdoM = 0.0; private set
 
     fun update(fix: LatLng, accuracyM: Double?, fixAgeMs: Long, odometerM: Double, rejoinActive: Boolean): RoutePos {
         if (rejoinActive) return RoutePos(null, PosReason.REJOIN)

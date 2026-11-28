@@ -16,7 +16,9 @@ class AlertArbiter {
         if (emergencyActive && c.source != AlertSource.EMERGENCY) return ArbiterVerdict(false, "emergency")
         // Pacing / W′ advice keeps GAP_MS after ANY alert the rider saw; other sources only after a more important one.
         val pacing = c.source == AlertSource.PACING || c.source == AlertSource.W_PRIME
-        for ((src, at) in lastBySource) if ((pacing || (src != c.source && src.priority <= c.source.priority)) && nowMs - at < GAP_MS)
+        // A wall warning is a 12 s terrain cue: it holds the rest back only while it is on screen, so it never eats a climb's advice.
+        for ((src, at) in lastBySource) if ((pacing || (src != c.source && src.priority <= c.source.priority)) &&
+            nowMs - at < (if (src == AlertSource.WALL) WALL_GAP_MS else GAP_MS))
             return ArbiterVerdict(false, "gap:${src.name}")
         var bypass: String? = null
         if (pacing) {
@@ -50,6 +52,7 @@ class AlertArbiter {
 
     companion object {
         const val GAP_MS = 3 * 60_000L
+        const val WALL_GAP_MS = 20_000L
         const val PACING_RATE_MS = 10 * 60_000L
         const val REPEAT_MS = 30 * 60_000L
         const val WORSE_DELTA = 0.1

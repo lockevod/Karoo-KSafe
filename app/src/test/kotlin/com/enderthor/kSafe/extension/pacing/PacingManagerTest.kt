@@ -545,6 +545,19 @@ class PacingManagerTest {
         assertEquals(1, alerts.count { it.source == AlertSource.WALL })
     }
 
+    // Codex review: a new route with a wall at the same distance is a different wall.
+    @Test fun `a wall on a new route is warned even at the same distance`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute())
+        ride(m, power = 200, accuracyM = 5.0, seconds = 700)
+        now += 30 * 60_000L                                          // past every gap
+        val other = wallRoute().copy(routePolyline = TestPolyline.latLng(listOf(0.0 to 0.0, 0.0 to 0.21)), routeDistance = 23_377.0)
+        m.onNavigation(other)
+        ride(m, power = 200, accuracyM = 5.0, seconds = 700)
+        assertEquals(2, alerts.count { it.source == AlertSource.WALL })
+    }
+
     @Test fun `a slow rider is warned within 100 m, not on the wall`() {
         val m = manager(knee = 100.0)
         m.setLiveAlerts(true, null)
@@ -572,6 +585,36 @@ class PacingManagerTest {
         ride(m, power = 200, accuracyM = 5.0, seconds = 60, from = 1087)
         assertTrue(logRows.any { it.startsWith("PACE_CLIMB,phase=start") && it.contains("block=9000") })
         assertTrue(logRows.none { it.startsWith("PACE_POS,") && it.contains("trusted=false") })
+    }
+
+    // Review H1: the drop lands just before the next 30 s tick; the last projection is ~240 m behind.
+    @Test fun `a climb dropped just before a tick is still kept`() {
+        val m = loggingManager()
+        m.onUserProfile(250, 70.0); m.start()
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree))
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1079)           // last tick at s=1050 (~8.75 km), rider at ~8.99 km
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree.drop(2)))
+        assertTrue(m.blocks.any { it.startM == 9_000.0 })
+    }
+
+    // Review M1: a re-emit that shifts a kept climb's start must not keep both copies.
+    @Test fun `a shifted re-emit of a reached climb is not counted twice`() {
+        val m = manager()
+        m.onUserProfile(250, 70.0); m.start()
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree))
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1087)
+        m.onNavigation(threeClimbRoute().copy(climbs = listOf(Climb(8_995.0, 2_005.0, 7.5, 150.0), karooThree[2])))
+        val b = m.blocks.single { it.startM in 8_900.0..9_100.0 }
+        assertEquals(150.0, b.gainM, 10.0)
+    }
+
+    // Review L1: no known position: a dropped climb is kept unless the live list replaces it.
+    @Test fun `without a position a dropped climb is kept`() {
+        val m = manager()
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree))
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree.drop(1)))
+        assertEquals(3, m.blocks.size)
     }
 
     @Test fun `an empty Karoo re-emit of the same route keeps its climbs`() {

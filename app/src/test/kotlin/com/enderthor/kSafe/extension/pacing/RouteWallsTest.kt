@@ -23,6 +23,19 @@ class RouteWallsTest {
         assertEquals(20.0, w.maxGradePct, 0.5)
     }
 
+    // Codex review: a ramp off the 10 m grid must not be averaged below its threshold.
+    @Test fun `a 50 m kick at 19 percent off the sampling grid is a wall`() {
+        assertEquals(1, RouteWalls.detect(profile(0.0 to 100.0, 1_005.0 to 100.0, 1_055.0 to 109.5, 3_000.0 to 109.5)).size)
+    }
+
+    @Test fun `a 100 m ramp at 15_5 percent off the grid is a wall`() {
+        assertEquals(1, RouteWalls.detect(profile(0.0 to 100.0, 1_003.0 to 100.0, 1_103.0 to 115.5, 3_000.0 to 115.5)).size)
+    }
+
+    @Test fun `an elevation spike is not a wall`() {
+        assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_010.0 to 109.0, 3_000.0 to 109.0)).isEmpty())
+    }
+
     @Test fun `a long 12 percent climb is not a wall`() {
         assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_500.0 to 160.0, 3_000.0 to 160.0)).isEmpty())
     }
