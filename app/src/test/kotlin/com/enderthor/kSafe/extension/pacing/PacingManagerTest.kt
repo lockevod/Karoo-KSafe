@@ -54,7 +54,7 @@ class PacingManagerTest {
         for (s in from until from + seconds) {
             now += 1000; m.onSpeed(30.0); power?.let { m.onPower(it) }; hr?.let { m.onHr(it) }
             m.onLocation(0.0, (s * 8.33) / 111_320.0, accuracyM)
-            if (s % 30 == 0) m.tick()
+            if (s % 30 == 0) m.tick() else if (s % 5 == 0) m.wallCheck()   // production loop: 5 s wall check, tick every 30 s
         }
     }
 
@@ -518,6 +518,69 @@ class PacingManagerTest {
         assertTrue("no silent mid-ride W' rebuild", m.wPrime === wp)
         m.stop(endOfRide = true); m.start()
         assertEquals(30_000.0, m.wPrime!!.wJ, 0.0)
+    }
+
+    /** Flat except an 18 % ramp at 5.00–5.15 km. */
+    private fun wallRoute() = route().copy(
+        routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 5_000.0 to 100.0, 5_150.0 to 127.0, 22_264.0 to 127.0)),
+    )
+
+    @Test fun `a wall ahead is warned once about 30 s before it`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute())
+        ride(m, power = 200, accuracyM = 5.0, seconds = 700)       // to ~5.8 km: past the wall
+        val w = alerts.single { it.source == AlertSource.WALL }
+        assertEquals(0.25, w.blockKm!!, 0.06)                       // 30 s at 30 km/h ≈ 250 m
+        assertEquals(18.0, w.blockGradePct!!, 0.5)
+    }
+
+    @Test fun `a recent carb reminder does not hold back a wall warning`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute())
+        ride(m, power = 200, accuracyM = 5.0, seconds = 540)       // ~4.5 km
+        m.onExternalAlert(AlertSource.FUEL_TIME)
+        ride(m, power = 200, accuracyM = 5.0, seconds = 160, from = 540)
+        assertEquals(1, alerts.count { it.source == AlertSource.WALL })
+    }
+
+    @Test fun `a slow rider is warned within 100 m, not on the wall`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute())
+        ride(m, power = 200, accuracyM = 5.0, seconds = 552)        // ~4.6 km at 30 km/h: wall still ~50 s away
+        for (s in 0 until 200) {                                    // then 8 km/h (2.22 m/s): 30 s ≈ 67 m
+            now += 1000; m.onSpeed(8.0); m.onPower(200)
+            m.onLocation(0.0, (4_598.0 + s * 2.22) / 111_320.0, 5.0)
+            if (s % 5 == 0) m.wallCheck()
+        }
+        val w = alerts.single { it.source == AlertSource.WALL }
+        assertTrue(w.blockKm!! in 0.02..0.1)
+    }
+
+    private val karooThree = listOf(Climb(1_000.0, 2_000.0, 7.5, 150.0), Climb(9_000.0, 2_000.0, 7.5, 150.0), Climb(20_000.0, 2_000.0, 7.5, 150.0))
+
+    // Field 2026-11-15 (e39ca8_ab6ea5): the Karoo list holds only climbs AHEAD and drops one as the rider reaches it.
+    @Test fun `a climb the Karoo drops once reached is kept and tracked`() {
+        val m = loggingManager()
+        m.onUserProfile(250, 70.0); m.start()
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree))
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1087)           // last tick at ~9.0 km: B reached, not yet inside
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree.drop(2)))   // A and B gone, C left
+        assertTrue(m.blocks.any { it.startM == 9_000.0 })
+        ride(m, power = 200, accuracyM = 5.0, seconds = 60, from = 1087)
+        assertTrue(logRows.any { it.startsWith("PACE_CLIMB,phase=start") && it.contains("block=9000") })
+        assertTrue(logRows.none { it.startsWith("PACE_POS,") && it.contains("trusted=false") })
+    }
+
+    @Test fun `an empty Karoo re-emit of the same route keeps its climbs`() {
+        val m = loggingManager()
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(threeClimbRoute().copy(climbs = karooThree))
+        m.onNavigation(threeClimbRoute())
+        assertTrue(logRows.last { it.startsWith("PACE_ROUTE,") }.contains("src=KAROO"))
+        assertEquals(3, m.blocks.size)
     }
 
     @Test fun `climb blocks recompute on the next tick after a bike-kind change`() {

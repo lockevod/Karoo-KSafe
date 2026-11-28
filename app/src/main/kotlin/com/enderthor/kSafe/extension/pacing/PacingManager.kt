@@ -6,6 +6,7 @@ import com.enderthor.kSafe.extension.managers.CarbStatus
 import com.enderthor.kSafe.extension.util.CarbBurnEstimator
 import com.enderthor.kSafe.data.RiderSex
 import io.hammerhead.karooext.models.OnNavigationState
+import io.hammerhead.karooext.models.OnNavigationState.NavigationState.Climb
 import io.hammerhead.karooext.models.UserProfile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class PacingView(val state: PacingState, val recoverW: Boolean, val wPct: Double?, val trusted: Boolean, val nextBlockKm: Double?, val hasPower: Boolean = true,
@@ -31,6 +33,8 @@ data class PacingView(val state: PacingState, val recoverW: Boolean, val wPct: D
 data class PacingAlert(
     val source: AlertSource, val state: PacingState?, val key: String, val blockKm: Double?, val blockLenKm: Double?,
     val blockGradePct: Double?, val ceilingW: Int?, val wPct: Double?, val grams: Int?, val withLogs: Boolean,
+    /** WALL only: the ramp's average grade ([blockGradePct] carries its steepest 50 m). */
+    val avgGradePct: Double? = null,
 )
 
 /**
@@ -76,15 +80,19 @@ class PacingManager(
     private var path: PolylinePath? = null
     private var profile: ElevationProfile? = null
     private var climbs: List<ClimbSeg> = emptyList()
+    /** Karoo climbs of the current route geometry, passed ones kept (see [mergeKarooClimbs]). */
+    private var karooClimbs: List<Climb> = emptyList()
     private var projector: RouteProjector? = null
     private var rejoinActive = false
     internal var blocks: List<ClimbBlock> = emptyList(); private set
+    internal var walls: List<Wall> = emptyList(); private set
+    private val wallsWarned = HashSet<Long>()
     private var blocksAtMs: Long? = null   // null = recompute on the next tick (never a MIN_VALUE sentinel: now - MIN overflows)
 
     // Sensors
     private var fix: LatLng? = null; private var fixAccM: Double? = null; private var fixAtMs = 0L
     internal var odometerM = 0.0; private set
-    private var movingS = 0.0; private var lastSpeedAtMs: Long? = null; private var moving = false
+    private var movingS = 0.0; private var lastSpeedAtMs: Long? = null; private var moving = false; private var lastSpeedKmh = 0.0
     private var lastHr: Int? = null; private var lastHrAtMs: Long? = null; private var lastPowerAtMs: Long? = null
     private var ftp = 0; private var weightKg = 0.0; private var wOverrideJ: Double? = null
     private var userProfile: UserProfile? = null; private var riderAge = 0; private var riderSex = RiderSex.NOT_SET
@@ -140,7 +148,14 @@ class PacingManager(
             "reason=${if (keep) "resume" else if (restart) "restart" else "fresh"},moving_s=${f(movingS, 0)},odo_m=${f(odometerM, 0)}"
         }
         // A pacing bug must never escape into the service scope (crash / medical / SOS share it).
-        loop = scope.launch { while (isActive) { delay(30_000); runCatching { tick() }.onFailure { Timber.e(it, "PACE tick failed") } } }
+        // Every 5 s: the cheap wall check (a 30 s lead cannot wait for the 30 s tick); every 6th pass the full tick.
+        loop = scope.launch {
+            var n = 0
+            while (isActive) {
+                delay(WALL_CHECK_MS)
+                runCatching { if (++n % 6 == 0) tick() else wallCheck() }.onFailure { Timber.e(it, "PACE tick failed") }
+            }
+        }
     }
 
     private fun resetRide() {
@@ -150,7 +165,7 @@ class PacingManager(
         pacingCandBlock = null; keepCandBlock = null; intensityCandBlock = null; wCandBlock = null; fuelLoggedBlock = null; fuelLoggedReason = null; fuelFiredBlock = null
         odometerM = 0.0; movingS = 0.0; lastSpeedAtMs = null; moving = false; lastPowerAtMs = null
         tickN = 0; lastTickOdoM = 0.0; lastTickMovingS = 0.0; firstProjFinish = null; lastProjFinish = null
-        predBlock = null; inBlock = null; blockWMin = null
+        predBlock = null; inBlock = null; blockWMin = null; wallsWarned.clear()
         lastCarbAlertMs = null; lastFuelHintMs = null; lastMedicalMs = null
         hrSignals = HrSignals(); lastSrc = "none"
         path?.let { projector = RouteProjector(it) }
@@ -215,32 +230,63 @@ class PacingManager(
     private fun applyNavigation(state: OnNavigationState.NavigationState) {
         if (state !is OnNavigationState.NavigationState.NavigatingRoute) {
             route = null; path = null; profile = null; climbs = emptyList(); projector = null; blocks = emptyList()
+            karooClimbs = emptyList(); walls = emptyList()
             rejoinActive = false
             return
         }
         rejoinActive = state.rejoinPolyline != null || state.rejoinDistance != null
         if (sameRoute(route, state)) return
-        if (!sameRoute(projRoute, state)) { projRoute = state; firstProjFinish = null; lastProjFinish = null }
-        val pts = Polyline.decode(state.routePolyline).let { if (state.reversed) it.reversed() else it }
-        if (pts.size < 2) { route = state; path = null; projector = null; profile = null; climbs = emptyList(); blocks = emptyList(); return }
-        val p = PolylinePath(pts)
-        path = p; projector = RouteProjector(p)
-        profile = ElevationProfile.fromKaroo(state.routeElevationPolyline)?.let { if (state.reversed) it.reversed() else it }
-        val res = RouteClimbs.resolve(state.climbs, profile, state.reversed)
+        val p: PolylinePath
+        if (sameGeometry(route, state)) {
+            // Only the climb list changed: keep path, projector (its windowed anchor) and profile.
+            p = path ?: return
+            karooClimbs = mergeKarooClimbs(karooClimbs, state.climbs)
+        } else {
+            if (!sameGeometry(projRoute, state)) { projRoute = state; firstProjFinish = null; lastProjFinish = null }
+            val pts = Polyline.decode(state.routePolyline).let { if (state.reversed) it.reversed() else it }
+            if (pts.size < 2) { route = state; path = null; projector = null; profile = null; climbs = emptyList(); blocks = emptyList(); karooClimbs = emptyList(); walls = emptyList(); return }
+            p = PolylinePath(pts)
+            path = p; projector = RouteProjector(p)
+            profile = ElevationProfile.fromKaroo(state.routeElevationPolyline)?.let { if (state.reversed) it.reversed() else it }
+            karooClimbs = state.climbs
+            walls = profile?.let { RouteWalls.detect(it) } ?: emptyList()
+            calibLogger?.log(Event.PACE_WALL) {
+                "phase=route,n=${walls.size},walls=" + walls.take(12).joinToString(";") { w ->
+                    "${w.key}:${f(w.lengthM, 0)}:${f(w.avgGradePct)}:${f(w.maxGradePct)}" }
+            }
+        }
+        val res = RouteClimbs.resolve(karooClimbs, profile, state.reversed)
         climbs = res.climbs
         route = state  // last: a failure above must not leave the old route's data under the new key
         val sigN = recomputeBlocks()
         val ownN = profile?.let { RouteClimbs.detectOwn(it).size } ?: 0
         calibLogger?.log(Event.PACE_ROUTE) {
             "len_m=${f(p.totalM, 0)},reversed=${state.reversed},profile_pts=${profile != null},src=${res.source}," +
-                "karoo_n=${res.karooCount},karoo_ok=${res.karooConfirmed},own_n=$ownN,sig_n=$sigN,blocks_n=${blocks.size}"
+                "karoo_n=${res.karooCount},karoo_live=${state.climbs.size},karoo_ok=${res.karooConfirmed},own_n=$ownN,sig_n=$sigN,blocks_n=${blocks.size}"
         }
     }
 
+    /**
+     * The Karoo list holds only climbs AHEAD: a climb drops out as the rider reaches it (field 2026-11-15), and a
+     * re-emit can be momentarily empty. Keep a dropped climb the rider has reached; a climb dropped while still
+     * ahead is a Karoo revision and goes; an empty list means "not computed", not "no climbs".
+     */
+    private fun mergeKarooClimbs(prev: List<Climb>, live: List<Climb>): List<Climb> {
+        if (live.isEmpty()) return prev
+        val reachedM = projector?.lastGoodM ?: return live
+        val kept = prev.filter { c ->
+            c.startDistance <= reachedM + CLIMB_REACHED_SLACK_M && live.none { abs(it.startDistance - c.startDistance) < 1.0 }
+        }
+        return (kept + live).sortedBy { it.startDistance }
+    }
+
     /** Field compare, no polyline concatenation; String == short-circuits on identity and length. */
-    private fun sameRoute(a: OnNavigationState.NavigationState.NavigatingRoute?, b: OnNavigationState.NavigationState.NavigatingRoute) =
+    private fun sameGeometry(a: OnNavigationState.NavigationState.NavigatingRoute?, b: OnNavigationState.NavigationState.NavigatingRoute) =
         a != null && a.reversed == b.reversed && a.routePolyline == b.routePolyline &&
-            a.routeElevationPolyline == b.routeElevationPolyline && a.climbs == b.climbs
+            a.routeElevationPolyline == b.routeElevationPolyline
+
+    private fun sameRoute(a: OnNavigationState.NavigationState.NavigatingRoute?, b: OnNavigationState.NavigationState.NavigatingRoute) =
+        sameGeometry(a, b) && a?.climbs == b.climbs
 
     fun onLocation(lat: Double, lng: Double, accuracyM: Double?) { fix = LatLng(lat, lng); fixAccM = accuracyM; fixAtMs = clock() }
 
@@ -251,6 +297,7 @@ class PacingManager(
             if (moving) movingS += dt }
         lastSpeedAtMs = now
         moving = kmh >= 3.0
+        lastSpeedKmh = if (kmh.isFinite()) kmh else 0.0
     }
 
     fun onPower(w: Int) {
@@ -370,6 +417,35 @@ class PacingManager(
 
     internal var tickHook: (() -> Unit)? = null  // test seam: force a tick failure
 
+    /** The 5 s pass between ticks: position only, then the steep-wall lookahead. */
+    internal fun wallCheck() {
+        if (walls.isEmpty()) return
+        val p = path ?: return; val proj = projector ?: return; val fx = fix ?: return
+        val now = clock()
+        val pos = proj.update(fx, fixAccM, now - fixAtMs, odometerM, rejoinActive).distanceM?.takeIf { it.isFinite() } ?: return
+        evaluateWall(pos.coerceIn(0.0, p.totalM), now)
+    }
+
+    /** Warns once per wall when it is ≤ [WALL_LEAD_S] ahead at the current speed (or ≤ [WALL_LEAD_MIN_M] when slow),
+     *  never once the rider is on it. Shadow (not live) logs would_alert only, like every pacing candidate. */
+    private fun evaluateWall(pos: Double, now: Long) {
+        val w = walls.firstOrNull { it.key !in wallsWarned && it.startM - pos >= WALL_TOO_LATE_M } ?: return
+        val distM = w.startM - pos
+        val secs = if (lastSpeedKmh > 1.0) distM / (lastSpeedKmh / 3.6) else Double.POSITIVE_INFINITY
+        if (!movingAt(now) || distM > WALL_LEAD_MAX_M || (secs > WALL_LEAD_S && distM > WALL_LEAD_MIN_M)) return
+        wallsWarned += w.key
+        val c = AlertCandidate(AlertSource.WALL, "WALL#${w.key}", w.maxGradePct / 100.0)
+        evaluatedCandidateKeys += c.key
+        val v = arbiter.evaluate(c, now, emergencyActive || emergencyProbe())
+        val shown = liveAlerts && v.fire && alertSink?.invoke(PacingAlert(AlertSource.WALL, null, c.key, distM / 1000.0,
+            w.lengthM / 1000.0, w.maxGradePct, null, null, null, false, avgGradePct = w.avgGradePct)) == true
+        if (shown) arbiter.recordFired(c.source, c.key, c.severity, now)
+        calibLogger?.log(Event.PACE_WALL) {
+            "phase=warn,wall=${w.key},dist_m=${f(distM, 0)},speed=${f(lastSpeedKmh)},len_m=${f(w.lengthM, 0)},avg=${f(w.avgGradePct)}," +
+                "max=${f(w.maxGradePct)},would_alert=${v.fire},suppressed_by=${v.suppressedBy ?: "none"},shown=$shown,live=$liveAlerts"
+        }
+    }
+
     internal fun tick() {
         tickHook?.invoke()
         val now = clock()
@@ -384,6 +460,7 @@ class PacingManager(
                  else RoutePos(null, PosReason.NO_ROUTE)
         val pos = rp.distanceM?.takeIf { it.isFinite() }?.coerceIn(0.0, p?.totalM ?: 0.0)
         val trusted = pos != null && p != null
+        if (trusted) evaluateWall(pos!!, now)
 
         // Learn grade pace from the stretch ridden since the previous tick.
         val dOdo = odometerM - lastTickOdoM; val dMov = movingS - lastTickMovingS
@@ -609,6 +686,16 @@ class PacingManager(
         internal fun plausibleCeiling(rawW: Int?, byProjection: Boolean, meanW: Double, ftp: Int): Int? =
             rawW?.takeIf { byProjection && it >= 0.5 * meanW && it <= 0.95 * meanW && it >= 0.4 * ftp }
         const val DEFAULT_KNEE_KJKG = 30.0
+        /** The Karoo drops a climb at or just before its start (field: between 1945 and 2190 m for a 2070 m start). */
+        const val CLIMB_REACHED_SLACK_M = 200.0
+        const val WALL_CHECK_MS = 5_000L
+        const val WALL_LEAD_S = 30.0
+        /** A slow rider (30 s ≈ 70 m at 8 km/h) is still warned this far out. */
+        const val WALL_LEAD_MIN_M = 100.0
+        /** Closer than this the rider is already on it: no warning. */
+        const val WALL_TOO_LATE_M = 20.0
+        /** A speed glitch must not warn a wall kilometres away. */
+        const val WALL_LEAD_MAX_M = 600.0
         /** Below a CONSERVE (≥ 1 past the knee): a harder later CONSERVE can still bypass the pacing rate. */
         const val INTENSITY_SEV = 0.5
         const val FUEL_OVERLAP_MS = 15 * 60_000L

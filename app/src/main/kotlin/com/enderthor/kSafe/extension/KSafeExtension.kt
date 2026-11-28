@@ -2831,7 +2831,7 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
         if (emergencyActive() || emergencyManager.alertJobActive()) return false
         return runCatching {
             val t = com.enderthor.kSafe.extension.pacing.PacingAlertText.render(a, es = getString(R.string.pacing_alert_lang) == "es")
-            val bg = when (a.state) {
+            val bg = if (a.source == com.enderthor.kSafe.extension.pacing.AlertSource.WALL) R.color.pacing_amber else when (a.state) {
                 com.enderthor.kSafe.extension.pacing.PacingState.CONSERVE -> R.color.pacing_amber
                 com.enderthor.kSafe.extension.pacing.PacingState.HIGH_MARGIN -> R.color.pacing_green
                 else -> R.color.pacing_blue

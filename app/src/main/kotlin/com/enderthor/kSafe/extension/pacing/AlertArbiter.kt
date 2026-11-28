@@ -1,6 +1,7 @@
 package com.enderthor.kSafe.extension.pacing
 
-enum class AlertSource(val priority: Int) { EMERGENCY(0), MEDICAL(1), W_PRIME(2), PACING(3), FUEL_HINT(4), FUEL_DEFICIT(5), FUEL_TIME(6) }
+/** WALL (steep ramp just ahead) is held back only by an emergency or a medical alert, never by the pacing gap. */
+enum class AlertSource(val priority: Int) { EMERGENCY(0), MEDICAL(1), WALL(2), W_PRIME(3), PACING(4), FUEL_HINT(5), FUEL_DEFICIT(6), FUEL_TIME(7) }
 data class AlertCandidate(val source: AlertSource, val key: String, val severity: Double)
 /** [bypass]: a rule that would have dropped the candidate was waived (logged as PACE_ADV bypass=). */
 data class ArbiterVerdict(val fire: Boolean, val suppressedBy: String?, val bypass: String? = null)

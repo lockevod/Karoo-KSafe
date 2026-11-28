@@ -21,6 +21,18 @@ object PacingAlertText {
         val km = a.blockKm?.let { f1(it, es) }
         val climb = km?.let { if (es) "Puerto en $it km" else "Climb in $it km" }
         val (title, detail) = when {
+            a.source == AlertSource.WALL -> {
+                val g = a.blockGradePct?.roundToInt()
+                val inM = a.blockKm?.let { (it * 100).roundToInt() * 10 }   // nearest 10 m
+                val title = when {
+                    g == null -> if (es) "Rampa dura delante" else "Steep ramp ahead"
+                    inM == null -> if (es) "Rampa $g % delante" else "$g% ramp ahead"
+                    else -> if (es) "Rampa $g % en $inM m" else "$g% ramp in $inM m"
+                }
+                val len = a.blockLenKm?.let { "${(it * 1000).roundToInt()} m" }
+                val avg = a.avgGradePct?.roundToInt()?.let { if (es) "media $it %" else "avg $it%" }
+                title to (listOfNotNull(len, avg).joinToString(", ").ifEmpty { if (es) "Mete desarrollo" else "Shift down" })
+            }
             a.source == AlertSource.FUEL_HINT -> {
                 val g = a.grams
                 val short = when {
