@@ -216,6 +216,14 @@ The `onSideRelaxed` carve-out (R7-B): once the silence-window latch has decided 
 | GPS fresh (normal) | 4.0 m/s² | 4,500 / 20,000 ms | Duration chosen by `computeEffectiveSilenceMs` (see orientation section) |
 | GPS stale (>10s without a value change) | 1.5 m/s² | 8,000 / 20,000 ms | Hardened deviation; gap/orientation regimes still apply |
 
+### On-side demotion at the confirm gate (2026-12-07)
+
+The on-side latch is decided from as few as `MIN_ORIENTATION_SAMPLES` (5 ≈ 0.1 s at 50 Hz), so a momentary tilt right after an impact can latch it. Once latched, CR2 keeps it through every within-budget bump and `onSideRelaxed` drops the speed requirement, so a rider walking the bike upright at 3 km/h confirmed at 4.5 s (field FP `e39ca8_7777dc` t=5651: latched 63.5°, live 16°, `gyro_peak` 4.11 above the R6-G gate so the PROMPT cone could not veto it).
+
+At the confirm gate, once the speed has dropped (`speedDropOk`), the window's **mean per-sample angle** vs the pre-impact reference is read. If the latch was on-side (≥ `uprightAngleThresholdDegrees`, 45°) but that mean is now below 45°, the event is **demoted, not dropped**: the window becomes `silenceDurationUprightMs` (20 s) and `lastOrientationAngleDeg` takes the mean (so `onSideRelaxed` turns off and stillness needs the speed drop again). If the window was the short one the silence clock restarts; if it was already 20 s (gap regime / CR3 carry-forward) the event goes straight to the confirm gate, so the demotion never pushes a confirm past the retry budget. A still, tilted bike therefore still confirms 20 s later, subject to the R6-F/R6-G vetoes (PROMPT cone 20°; in the gap regime the 37° cone applies, as it already did before the demotion).
+
+Why these two guards (adversarial review, 2026-12-07): (1) above the confirm speed a bike rolling or sliding on its side keeps the on-side latch — demoting it would drop the speed exemption, every moving sample would reset the window, and the retry budget could expire with no alert; MovingVigilance handles moving confirms as before. (2) The per-sample mean, not the angle of the mean vector: a bike that lies on one side then flips to the other averages its gravity *vectors* back toward the reference although every sample is on-side. (3) Codex review: the bike's **recent** orientation (an exponential mean of the same per-sample angles, τ = `RECENT_ANGLE_TAU_MS` 0.5 s) must also read < 45°, and so must the current (still) sample at the gate — a bike walked upright that topples at the end of the window, even in its last 100 ms, keeps the 4.5 s confirm — and a restarted 20 s window must end inside the retry budget (`silenceCheckEnteredMs + impactWindowMs × 2`). If either fails there is no demotion, i.e. exactly the pre-change behaviour. Known, pre-existing and out of scope: the R6-F/R6-G veto angle is still the vector average, so a side-to-side flip with a low impact gyro (< 3 rad/s) can still be vetoed by R6-G. Corpus replay over 243 on-side confirms with `sil_x/y/z`: 160 read < 45° live (50 of them reached a countdown, 47 cancelled); every probable real fall on record reads ≥ 61° live and is unaffected. The `c78297_520d4e` shape (latched 87°, live 40.5°, still) is pinned to still confirm on the 20 s window.
+
 ### Why the gyroscope is intentionally NOT evaluated in SILENCE_CHECK
 
 The case being protected against is the bike **lying on its side after a crash with the rear wheel still spinning freely in the air (freewheel)**. In that state:
@@ -231,6 +239,7 @@ If the algorithm required `gyro < threshold` here, that perfectly valid crash wo
 
 | Scenario | Action |
 |----------|--------|
+| `isStill` AND speed dropped AND timer elapsed AND an on-side latch (≥ 45°) whose **mean per-sample** and **recent** window angles are both < 45° AND a restarted 20 s window fits the retry budget | **On-side demotion** (no confirm): switch to the upright 20 s window (clock restarted only if the window was the short one), log `ONSIDE_DEMOTE` |
 | `isStill` AND `now - silenceStartTime >= effectiveSilenceMs` | **🚨 CRASH CONFIRMED** → fire alert |
 | `isStill` AND silence timer not yet elapsed | No action — keep counting |
 | `!isStill` AND `now - silenceCheckEnteredTime <= impactWindow × 2` | Reset `silenceStartTime = now` — stillness must be **continuous**, not cumulative |
@@ -571,6 +580,7 @@ Captures the scenario where the rider falls and is unconscious at low speed (e.g
 | Rider still pedalling during crash confirmation | Cadence gate: >20 RPM in SILENCE_CHECK → instant false-alarm exit (only when the value is fresh-by-change — stuck sensors ignored — and the bike is not decisively on its side; see the Sensors table) |
 | Bump+brake+stop (gravel / off-road) | Gap regime: impact→stop gap > 8 s → 20 s silence window; rider who rides on after the bump does not confirm |
 | Upright stop after impact (traffic light, check) | Orientation regime: bike still upright vs pre-impact reference → 20 s window |
+| Momentary tilt latches on-side, rider then walks the bike upright | On-side demotion at the confirm gate: speed dropped and mean per-sample angle < 45° → upright 20 s window (`ONSIDE_DEMOTE`) |
 | Real crash, bike rolls past auto-pause (auto-resume residual) | IMPACT-phase + SILENCE_CHECK on-side relaxation (revision 7): decisive on-side evidence (angle ≥ 60°, ≥ 25 samples in IMPACT or latched in SILENCE_CHECK) bypasses the speed gate so a rolling bike does not block confirmation |
 
 ---

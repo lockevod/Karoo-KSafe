@@ -2408,6 +2408,194 @@ class CrashStateMachineTest {
         assertEquals(4_500L, sm.lastConfirmedSilenceMs)
     }
 
+    // ── On-side demotion: a latched on-side regime is re-checked at the confirm gate ──
+
+    /** Latch the on-side 4.5 s regime from a momentary ~90° tilt: entry sample + 5 on-side samples. */
+    private fun smLatchedOnSideMomentarily(impactGyro: Double = 0.5): Pair<CrashStateMachine, Long> {
+        val (sm, _) = smEnteringSilence(
+            gapMs = 2_000L,
+            preRef = PreImpactRef(0.0, 0.0, 9.81, valid = true),
+            silenceAz = 0.0, silenceAx = 9.81,
+            impactGyro = impactGyro,
+        )
+        var t = 1_002_000L
+        repeat(5) {
+            t += 200L
+            sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 0.0, ax = 9.81))
+        }
+        return sm to t
+    }
+
+    @Test
+    fun `on-side demotion - walking the bike upright after a momentary tilt does not confirm (e39ca8 7777dc)`() {
+        // Field FP 2026-12-06 e39ca8_7777dc t=5651: impact while walking the bike at ~3 km/h, the
+        // on-side regime latched at 63.5° from a momentary tilt, the rider kept walking the bike
+        // UPRIGHT (live silence angle 16°) with bumps that CR2 tolerated, and it confirmed at 4.5 s.
+        // gyro_peak was 4.11 rad/s, above the 3.0 R6-G gate, so the 20° PROMPT veto could not save it.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        sm.onSpeedUpdate(3.0)   // walking pace: under the 5 km/h confirm threshold
+        var t = t0
+        var demoted = false
+        var demoteLatched = -1.0
+        var demoteLive = -1.0
+        val end = t0 + 45_000L
+        while (t < end && sm.state == CrashStateMachine.State.SILENCE_CHECK) {
+            t += 100L
+            val bump = (t - t0) % 2_000L == 0L
+            val d = sm.onSample(sample(time = t, raw = if (bump) 16.0 else 9.81, smoothed = 9.81, az = 9.81))
+            assertFalse("walking the bike upright must not confirm (t=$t)", d is CrashStateMachine.Decision.Confirm)
+            if (sm.lastOnSideDemote) { demoted = true; demoteLatched = sm.lastOnSideDemoteLatchedDeg; demoteLive = sm.lastOnSideDemoteLiveDeg }
+        }
+        assertTrue("the on-side latch must be demoted at the confirm gate", demoted)
+        assertTrue("latched angle recorded (~90°), got $demoteLatched", demoteLatched >= 60.0)
+        assertTrue("live angle recorded below 45°, got $demoteLive", demoteLive in 0.0..45.0)
+        assertEquals(CrashStateMachine.State.MONITORING, sm.state)
+    }
+
+    @Test
+    fun `on-side demotion - a still bike tilted about 35deg still confirms on the 20s upright window (FN pin)`() {
+        // c78297_520d4e shape: latched on-side, live angle settles near 40°. Demotion must NOT
+        // silence it: the bike is still and outside the 20° PROMPT cone, so it confirms once
+        // the 20 s upright window has elapsed after the demotion.
+        val (sm, t0) = smLatchedOnSideMomentarily()
+        val tilt = Math.toRadians(30.0)
+        val ax = 9.81 * Math.sin(tilt)
+        val az = 9.81 * Math.cos(tilt)
+        var t = t0
+        var demoteAt = 0L
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 40_000L) {
+            t += 100L
+            val d = sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, ax = ax, az = az))
+            if (sm.lastOnSideDemote) demoteAt = t
+            if (d is CrashStateMachine.Decision.Confirm) confirmAt = t
+        }
+        assertTrue("the 4.5 s on-side confirm must be demoted first", demoteAt in 1_006_500L..1_006_600L)
+        assertTrue("a still tilted bike must still confirm, got confirmAt=$confirmAt", confirmAt > 0L)
+        assertTrue("confirm on the 20 s window after demotion, got ${confirmAt - demoteAt}",
+            confirmAt - demoteAt in 20_000L..20_200L)
+        assertEquals(20_000L, sm.lastConfirmedSilenceMs)
+        // The confirm row must carry the angle at confirmation (live), not the one from the demotion.
+        assertTrue("confirmed angle is the live tilt (~30-40°), got ${sm.lastConfirmedAngleDeg}",
+            sm.lastConfirmedAngleDeg in 25.0..45.0)
+    }
+
+    @Test
+    fun `on-side demotion - a bike flipping from one side to the other is not demoted (vector average would cancel)`() {
+        // Review finding: left side then right side averages the gravity VECTORS back toward the
+        // reference (~30°) although every sample is ~80-90° on-side. The demotion must use the mean
+        // per-sample angle, so this crash still confirms at 4.5 s. A real side-to-side flip spikes the
+        // gyro; with a low impact gyro the pre-existing R6-G PROMPT veto (which also reads the vector
+        // average) would suppress it — that is outside this change and tracked separately.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        var t = t0
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 10_000L) {
+            t += 100L
+            // ~80° on one side, then flips to ~80° on the other half-way through the window.
+            val ax = if (t < t0 + 1_450L) 9.66 else -9.66   // balanced so the vector average reads ~8°
+            if (sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 1.70, ax = ax))
+                    is CrashStateMachine.Decision.Confirm) confirmAt = t
+            assertFalse("a bike lying on either side must not be demoted", sm.lastOnSideDemote)
+        }
+        assertTrue("flipped on-side bike confirms at 4.5 s, got $confirmAt", confirmAt in 1_006_500L..1_006_600L)
+    }
+
+    @Test
+    fun `on-side demotion - never demotes while the bike is still moving (on-side relaxation kept)`() {
+        // Review finding (HIGH): demoting a bike that is still rolling/sliding on its side drops the
+        // on-side speed exemption, every moving sample then resets the window and the retry budget
+        // can expire with no alert. Above the confirm speed the latch must stay as it was.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        sm.onSpeedUpdate(7.0)   // above the 5 km/h confirm threshold
+        var t = t0
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 10_000L) {
+            t += 100L
+            if (sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 9.81))
+                    is CrashStateMachine.Decision.Confirm) confirmAt = t
+            assertFalse("no demotion above the confirm speed", sm.lastOnSideDemote)
+        }
+        assertTrue("moving latched bike confirms as before (vigilance handles it), got $confirmAt",
+            confirmAt in 1_006_500L..1_006_600L)
+    }
+
+    @Test
+    fun `on-side demotion - bike walked upright then toppling at the end still confirms at 4_5s (Codex finding)`() {
+        // The whole-window mean still reads upright when the bike falls over late in the window
+        // (e.g. a rider collapsing while pushing it). The recent orientation is on-side, so the
+        // short confirm must stand.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        var t = t0
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 10_000L) {
+            t += 100L
+            val upright = t <= t0 + 3_000L
+            if (sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81,
+                    az = if (upright) 9.81 else 0.0, ax = if (upright) 0.0 else 9.81))
+                    is CrashStateMachine.Decision.Confirm) confirmAt = t
+            assertFalse("a bike that just toppled must not be demoted", sm.lastOnSideDemote)
+        }
+        assertTrue("toppled bike confirms at 4.5 s, got $confirmAt", confirmAt in 1_006_500L..1_006_600L)
+    }
+
+    @Test
+    fun `on-side demotion - bike toppling in the last 100 ms before the gate still confirms at 4_5s (Codex re-review)`() {
+        // Codex re-review counterexample: 20 ms samples, upright through 1_006_380, on-side from
+        // 1_006_400. The 0.5 s EMA is only ~19° at the gate, so the current sample must block it.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        var t = t0
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 10_000L) {
+            t += 20L
+            val upright = t <= 1_006_380L
+            if (sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81,
+                    az = if (upright) 9.81 else 0.0, ax = if (upright) 0.0 else 9.81))
+                    is CrashStateMachine.Decision.Confirm) confirmAt = t
+            assertFalse("a bike lying on its side now must not be demoted", sm.lastOnSideDemote)
+        }
+        assertEquals(1_006_500L, confirmAt)
+    }
+
+    @Test
+    fun `on-side demotion - never extends the window past the retry budget (Codex finding)`() {
+        // Latched on-side, CR2 keeps the clock through ~35 s of bumps, the bike settles at 39 s.
+        // Demoting there would move the deadline to 59 s, past the 40 s budget, and one more bump
+        // would drop the crash. The demotion must not fire; the event confirms as before.
+        val (sm, t0) = smLatchedOnSideMomentarily(impactGyro = 4.11)
+        var t = t0
+        while (t < t0 + 3_400L) {   // upright still samples drag the window mean down
+            t += 100L
+            sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 9.81))
+        }
+        var confirmed = false
+        while (t < 1_002_000L + 39_000L) {   // non-still bumps, tolerated by CR2 within budget
+            t += 500L
+            val d = sm.onSample(sample(time = t, raw = 16.0, smoothed = 9.81, az = 9.81))
+            assertFalse(d is CrashStateMachine.Decision.Confirm)
+        }
+        t += 100L
+        val d = sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 0.0, ax = 9.81))
+        if (d is CrashStateMachine.Decision.Confirm) confirmed = true
+        assertFalse("no demotion that would outlive the budget", sm.lastOnSideDemote)
+        assertTrue("confirms on the still sample as before", confirmed)
+    }
+
+    @Test
+    fun `on-side demotion - a bike that stays on its side still confirms at 4_5s`() {
+        val (sm, t0) = smLatchedOnSideMomentarily()
+        var t = t0
+        var confirmAt = 0L
+        while (confirmAt == 0L && t < t0 + 10_000L) {
+            t += 100L
+            if (sm.onSample(sample(time = t, raw = 9.81, smoothed = 9.81, az = 0.0, ax = 9.81))
+                    is CrashStateMachine.Decision.Confirm) confirmAt = t
+            assertFalse("no demotion while the bike is on its side", sm.lastOnSideDemote)
+        }
+        assertTrue("on-side bike confirms at 4.5 s, got $confirmAt", confirmAt in 1_006_500L..1_006_600L)
+        assertEquals(4_500L, sm.lastConfirmedSilenceMs)
+    }
+
     // ── Diagnostics: lastConfirmedGapMs / lastConfirmedAngleDeg snapshots ──────
 
     /**

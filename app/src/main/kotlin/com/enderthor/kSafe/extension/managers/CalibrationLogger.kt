@@ -100,6 +100,13 @@ class CalibrationLogger(
          * preceding SIL_IN / IMPACT_IN rows.
          */
         GAP_UPRIGHT_VETO("GAP_VETO"),
+        /**
+         * An on-side latch reached the confirm gate (speed dropped) but the mean per-sample silence
+         * angle was below the 45° on-side threshold → demoted to the upright 20 s window (no confirm yet).
+         * `latched` = angle that would have confirmed, `live` = mean per-sample angle now. A real fall
+         * that stays on its side never logs this; a `MANUAL_SOS` shortly after one would flag an FN.
+         */
+        ONSIDE_DEMOTE("ONSIDE_DEMOTE"),
         /** On-side confirm diverted into moving vigilance (angle read mid-motion). */
         VIGILANCE_ARM("VIGIL_ARM"),
         /** Moving vigilance silent-cleared a suspect confirm (sustained riding speed). */

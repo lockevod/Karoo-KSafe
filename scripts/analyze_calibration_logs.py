@@ -17,6 +17,8 @@ Event catalogue understood by this script:
     `regime=PROMPT` (R6-G, prompt stop — additionally gated on `gyro_peak` <
     gyro_thr so a tumble/endo is not vetoed); `angle` is the measured silence
     orientation, a potential FN if closely followed by EMERG_TRIG/MANUAL_SOS),
+    ONSIDE_DEMOTE (on-side latch demoted to the upright 20 s window at the
+    confirm gate because the live silence angle fell below 45°; `latched`/`live`),
     GYRO_BLK, GPS_STALE, TERRAIN_CLUST, SIL_IN, SIL_TMO, SIL_BRK, SPD_REJECT,
     POST_TMO_BOOST, CRASH_SUPPRESSED (gate suppressed inside cooldown)
 
