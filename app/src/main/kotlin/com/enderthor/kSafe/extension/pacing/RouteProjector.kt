@@ -25,7 +25,12 @@ class RouteProjector(val path: PolylinePath) {
         // Lost for a long stretch → allow a fresh global bootstrap (the window would never reach back).
         if (base != null && ridden > REBOOTSTRAP_M) lastGoodM = null
         val good = lastGoodM
-        val proj = if (good == null) path.nearestProjection(fix) else {
+        // Loop / out-and-back: start and finish share the spot. Early in the ride (odometer under half the route)
+        // a rider on the start leg is starting, even when the finish leg is nearer (field 2026-12-08).
+        val proj = if (good == null) {
+            (if (odometerM < path.totalM / 2) clippedProjection(fix, 0.0, FWD_M)?.takeIf { it.perpDistM <= MAX_PERP_M } else null)
+                ?: path.nearestProjection(fix)
+        } else {
             val fwd = ridden.coerceAtMost(FWD_GROW_MAX_M) + FWD_M
             // FORWARD first: on an out-and-back the turn point has two equally close candidates
             // (the outbound pass just behind, the return pass just ahead). Prefer the window that only
