@@ -256,6 +256,11 @@ class PacingManager(
                 "phase=route,n=${walls.size},walls=" + walls.take(12).joinToString(";") { w ->
                     "${w.key}:${f(w.lengthM, 0)}:${f(w.avgGradePct)}:${f(w.maxGradePct)}" }
             }
+            // The raw Karoo profile (polyline precision 1: lat = distance m, lng = elevation m, NOT reversed), once per
+            // route geometry, to compare wall detection against the ridden FIT offline. Polyline chars hold no , or ".
+            calibLogger?.log(Event.PACE_WALL) {
+                "phase=profile,pts=${profile?.breakpoints?.size ?: 0},reversed=${state.reversed},enc=${state.routeElevationPolyline ?: ""}"
+            }
         }
         val res = RouteClimbs.resolve(karooClimbs, profile, state.reversed)
         climbs = res.climbs
