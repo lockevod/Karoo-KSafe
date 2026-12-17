@@ -106,18 +106,21 @@
         displayName="@string/carb_burn_rate_datatype_name"
         graphical="false"
         icon="@drawable/ic_ksafe"
+        previewValue="60"
         typeId="carb-burn-rate" />
     <DataType
         description="@string/carb_avg_burn_rate_datatype_desc"
         displayName="@string/carb_avg_burn_rate_datatype_name"
         graphical="false"
         icon="@drawable/ic_ksafe"
+        previewValue="55"
         typeId="carb-avg-burn-rate" />
     <DataType
         description="@string/carbs_burned_datatype_desc"
         displayName="@string/carbs_burned_datatype_name"
         graphical="false"
         icon="@drawable/ic_ksafe"
+        previewValue="120"
         typeId="carbs-burned" />
     <DataType
         description="@string/hyd_log_datatype_desc"
@@ -142,12 +145,14 @@
         displayName="@string/calories_total_datatype_name"
         graphical="false"
         icon="@drawable/ic_ksafe"
+        previewValue="850"
         typeId="calories-total" />
     <DataType
         description="@string/calories_rate_datatype_desc"
         displayName="@string/calories_rate_datatype_name"
         graphical="false"
         icon="@drawable/ic_ksafe"
+        previewValue="600"
         typeId="calories-rate" />
     <DataType
         description="@string/combined_log_datatype_desc"
