@@ -395,9 +395,15 @@ class EmergencyManager(
      * working a mute doesn't matter, so no warning then.
      */
     fun warnIfEmergencySilent(config: KSafeConfig, audio: OnAudioAlertSettings) {
-        if (audio.enabled) return
-        val bypassWorks = config.buzzerOnEmergencyEnabled && buzzerClient?.ensureReady() == true
-        if (bypassWorks) return
+        val client = buzzerClient
+        val silent = emergencyBeepsSilent(
+            audioEnabled = audio.enabled,
+            headsetConnected = audio.headsetConnected,
+            buzzerSetting = config.buzzerOnEmergencyEnabled,
+            halBound = client?.ensureReady() == true,
+            halLastResult = client?.lastResult,
+        )
+        if (!silent) return
         karooSystem.dispatch(InRideAlert(
             id = "ksafe-emergency-silent-${System.currentTimeMillis()}",
             icon = R.drawable.ic_ksafe,
@@ -408,9 +414,10 @@ class EmergencyManager(
             textColor = R.color.alert_text_white,
         ))
         calibLogger?.log(CalibrationLogger.Event.EMERGENCY_SILENT) {
-            "buzzer_setting=${config.buzzerOnEmergencyEnabled}"
+            "buzzer_setting=${config.buzzerOnEmergencyEnabled},audio=${audio.enabled}," +
+                "headset=${audio.headsetConnected},hal_last=${client?.lastResult}"
         }
-        Timber.d("Emergency-silent warning: muted, bypass unavailable (setting=${config.buzzerOnEmergencyEnabled})")
+        Timber.d("Emergency-silent warning: SDK beeps blocked, bypass unavailable (setting=${config.buzzerOnEmergencyEnabled})")
     }
 
     private fun providerMissingResId(m: ProviderReadiness.Missing): Int = when (m) {
@@ -1462,4 +1469,23 @@ class EmergencyManager(
             ))
         }
     }
+}
+
+/**
+ * True when an emergency countdown would make no sound: SDK [PlayBeepPattern] can't play
+ * (audio alerts off, or a headset connected — karoo-ext 1.1.10 docs) AND the HAL buzzer
+ * bypass is unusable (setting off, not bound, or its last transaction failed).
+ */
+internal fun emergencyBeepsSilent(
+    audioEnabled: Boolean,
+    headsetConnected: Boolean,
+    buzzerSetting: Boolean,
+    halBound: Boolean,
+    halLastResult: BuzzerClient.BeepResult?,
+): Boolean {
+    if (audioEnabled && !headsetConnected) return false
+    val halFailed = halLastResult == BuzzerClient.BeepResult.GATED_BY_SECURITY ||
+        halLastResult == BuzzerClient.BeepResult.TRANSACT_THREW ||
+        halLastResult == BuzzerClient.BeepResult.TRANSACT_RETURNED_FALSE
+    return !(buzzerSetting && halBound && !halFailed)
 }

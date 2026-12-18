@@ -282,6 +282,8 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
     @Volatile private var crashEffectiveRunning = false
     /** True once the ride-start notification has been sent for the current recording session. */
     private var rideStartNotificationSent = false
+    /** Delayed ride-start "emergency beeps would be silent" check; cancelled when the ride ends. */
+    private var silentCheckJob: kotlinx.coroutines.Job? = null
     /** Set true once the Headwind extension publishes a temperature reading for this session.
      *  When set, we ignore the onboard temperature sensor (device-heat biased) and trust
      *  Headwind's meteo data. Reset implicitly on process restart — Headwind re-emits early
@@ -1633,10 +1635,16 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
                         launch { emergencyManager.warnIfProviderIncomplete(activeConfig) }
                         // Muted Karoo + no buzzer bypass = silent crash countdown. Delayed so it
                         // doesn't land on top of the ride-start / provider / readiness alerts.
-                        launch {
+                        // Cancelled on Idle so a short ride can't warn after it ended. runCatching:
+                        // this scope has no exception handler and a dead Karoo binder would throw.
+                        silentCheckJob?.cancel()
+                        silentCheckJob = launch {
                             kotlinx.coroutines.delay(20_000L)
-                            val audio = karooSystem.audioAlertSettings() ?: return@launch
-                            emergencyManager.warnIfEmergencySilent(activeConfig, audio)
+                            runCatching {
+                                val audio = karooSystem.audioAlertSettings() ?: return@launch
+                                if (!activeConfig.isActive) return@launch
+                                emergencyManager.warnIfEmergencySilent(activeConfig, audio)
+                            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.w(it, "Emergency-silent check failed") }
                         }
                         // Readiness advice from the last 10 rides' wellness summaries.
                         // Silent when RECOVERED (decideReadiness returns null) — no per-ride spam.
@@ -1741,6 +1749,7 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
                 applyIdleMonitoring(eff)
                 crashEffectiveRunning = crashShouldBeRunningNow(eff)
                 // Reset per-ride flags
+                silentCheckJob?.cancel()
                 rideStartNotificationSent = false
                 rideWasActive = false
                 // Send ride-end notification if there was an active ride.

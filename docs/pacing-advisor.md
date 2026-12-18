@@ -1,6 +1,6 @@
 # Pacing advisor (beta)
 
-Optional, **off by default**, guidance only. Enable it in the Settings tab, section **Pacing advice (beta)** (above FIT export). There are no other settings: FTP, weight and HR/power zones come from your Karoo rider profile, and W′ uses a default by bike type (15 kJ road/gravel, 20 kJ MTB, from the ride profile's routing preference).
+Optional, **on by default**, guidance only. Enable it in the Settings tab, section **Pacing advice (beta)** (above FIT export). There are no other settings: FTP, weight and HR/power zones come from your Karoo rider profile, and W′ uses a default by bike type (15 kJ road/gravel, 20 kJ MTB, from the ride profile's routing preference).
 
 ## Requirements
 Every alert needs a **route loaded** on the Karoo. Without a trusted GPS fix, or when you are off-route, there is no advice. What else each alert needs:

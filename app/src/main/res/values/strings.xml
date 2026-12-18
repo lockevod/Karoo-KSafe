@@ -291,7 +291,7 @@
     <string name="provider_warn_stale_title">KSafe: re-test your alerts</string>
     <string name="provider_warn_stale_detail">No alert sent in over a month</string>
     <string name="emergency_silent_warn_title">KSafe: emergency beeps muted</string>
-    <string name="emergency_silent_warn_detail">Karoo muted and buzzer off: a crash alarm won\'t sound</string>
+    <string name="emergency_silent_warn_detail">Karoo sound off and no buzzer: a crash alarm won\'t sound</string>
 
     <!-- Settings screen -->
     <string name="settings_title">Safety Settings</string>
