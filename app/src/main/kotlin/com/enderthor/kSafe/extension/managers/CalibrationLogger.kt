@@ -256,6 +256,9 @@ class CalibrationLogger(
          *  > 30 days (credentials may have rotted). The rider-facing "please re-test" InRideAlert
          *  fires alongside. Payload: provider + days_since. */
         PROVIDER_STALE("PROVIDER_STALE"),
+        /** Ride started with the Karoo muted and no working buzzer bypass: emergency beeps
+         *  would be silent. The rider-facing InRideAlert fires alongside. Payload: buzzer_setting. */
+        EMERGENCY_SILENT("EMERGENCY_SILENT"),
         // ─── Fueling tracker (added 2026-05) ─────────────────────────────────
         /**
          * Snapshot of the carb tracker config at session start. Lets a reader of the CSV

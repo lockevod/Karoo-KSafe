@@ -1631,6 +1631,13 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
                         // every emergency would silently fast-fail (NO_CREDENTIALS) — warn the
                         // rider now, before they rely on it. Local check only, non-blocking.
                         launch { emergencyManager.warnIfProviderIncomplete(activeConfig) }
+                        // Muted Karoo + no buzzer bypass = silent crash countdown. Delayed so it
+                        // doesn't land on top of the ride-start / provider / readiness alerts.
+                        launch {
+                            kotlinx.coroutines.delay(20_000L)
+                            val audio = karooSystem.audioAlertSettings() ?: return@launch
+                            emergencyManager.warnIfEmergencySilent(activeConfig, audio)
+                        }
                         // Readiness advice from the last 10 rides' wellness summaries.
                         // Silent when RECOVERED (decideReadiness returns null) — no per-ride spam.
                         if (activeConfig.readinessAtRideStartEnabled) {

@@ -20,6 +20,7 @@ import com.enderthor.kSafe.extension.util.renderAlertText
 import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.models.PlayBeepPattern
 import io.hammerhead.karooext.models.InRideAlert
+import io.hammerhead.karooext.models.OnAudioAlertSettings
 import io.hammerhead.karooext.models.SystemNotification
 import io.hammerhead.karooext.models.TurnScreenOn
 import kotlinx.coroutines.CancellationException
@@ -385,6 +386,31 @@ class EmergencyManager(
                 }
             }
         }
+    }
+
+    /**
+     * Ride-start check (karoo-ext 1.1.10 [OnAudioAlertSettings]): the Karoo's audio alerts are
+     * muted AND the HAL buzzer bypass won't run (rider turned [KSafeConfig.buzzerOnEmergencyEnabled]
+     * off, or the HAL is unavailable) → the crash countdown would be silent. With the bypass
+     * working a mute doesn't matter, so no warning then.
+     */
+    fun warnIfEmergencySilent(config: KSafeConfig, audio: OnAudioAlertSettings) {
+        if (audio.enabled) return
+        val bypassWorks = config.buzzerOnEmergencyEnabled && buzzerClient?.ensureReady() == true
+        if (bypassWorks) return
+        karooSystem.dispatch(InRideAlert(
+            id = "ksafe-emergency-silent-${System.currentTimeMillis()}",
+            icon = R.drawable.ic_ksafe,
+            title = context.getString(R.string.emergency_silent_warn_title),
+            detail = context.getString(R.string.emergency_silent_warn_detail),
+            autoDismissMs = 10_000L,
+            backgroundColor = R.color.alert_orange,
+            textColor = R.color.alert_text_white,
+        ))
+        calibLogger?.log(CalibrationLogger.Event.EMERGENCY_SILENT) {
+            "buzzer_setting=${config.buzzerOnEmergencyEnabled}"
+        }
+        Timber.d("Emergency-silent warning: muted, bypass unavailable (setting=${config.buzzerOnEmergencyEnabled})")
     }
 
     private fun providerMissingResId(m: ProviderReadiness.Missing): Int = when (m) {

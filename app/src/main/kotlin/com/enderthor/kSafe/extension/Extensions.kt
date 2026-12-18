@@ -2,6 +2,7 @@ package com.enderthor.kSafe.extension
 
 import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.models.ActiveRideProfile
+import io.hammerhead.karooext.models.OnAudioAlertSettings
 import io.hammerhead.karooext.models.HttpResponseState
 import io.hammerhead.karooext.models.OnHttpResponse
 import io.hammerhead.karooext.models.OnLocationChanged
@@ -16,7 +17,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import com.enderthor.kSafe.extension.util.Clock
 import com.enderthor.kSafe.extension.util.SystemClock
@@ -360,6 +363,20 @@ fun KarooSystemService.streamRideProfile(): Flow<RideProfile> = callbackFlow {
     )
     awaitClose { removeConsumer(listenerId) }
 }.retryKarooStream("RIDE_PROFILE", StreamPolicy.CRITICAL)
+
+/** One read of the rider's audio-alert setting (karoo-ext 1.1.10). Null when the host
+ *  doesn't answer within [timeoutMs] — older firmware never emits this event. */
+suspend fun KarooSystemService.audioAlertSettings(timeoutMs: Long = 5_000L): OnAudioAlertSettings? =
+    withTimeoutOrNull(timeoutMs) {
+        callbackFlow {
+            val listenerId = addConsumer<OnAudioAlertSettings>(
+                onError = { close() },
+                onComplete = { close() },
+                onEvent = { trySend(it) },
+            )
+            awaitClose { removeConsumer(listenerId) }
+        }.firstOrNull() // older firmware may close the consumer instead of emitting: null, never throw
+    }
 
 /** Makes an HTTP request and returns the completed response. */
 suspend fun KarooSystemService.httpRequest(

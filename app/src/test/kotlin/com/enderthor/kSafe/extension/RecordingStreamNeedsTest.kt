@@ -25,6 +25,7 @@ class RecordingStreamNeedsTest {
         carbsTrackerEnabled = false,
         hrCaloriesEnabled = false,
         hydrationTrackerEnabled = false,
+        pacingEnabled = false,
     )
 
     @Test
@@ -108,17 +109,17 @@ class RecordingStreamNeedsTest {
     }
 
     @Test
-    fun `shipped defaults need exactly HR and power`() {
+    fun `shipped defaults need HR, power and the rider profile`() {
         // Pinned to a concrete tuple, not recomputed from the same disjunction the
         // implementation uses — otherwise the assertion can only catch a changed default,
-        // never a wrong gate. As shipped: medical episode ON, everything else OFF, so the
-        // default install wants HR + POWER and must NOT subscribe to the rider profile or
-        // the ambient-temperature streams. If a default flips, this fails and the reviewer
+        // never a wrong gate. As shipped: medical episode + pacing ON (pacing default ON
+        // since 2.4.0), so the default install wants HR + POWER + rider profile and must
+        // NOT subscribe to the ambient-temperature stream. If a default flips, this fails and the reviewer
         // has to decide deliberately what the new baseline subscription set should be.
         val needs = KSafeExtension.recordingStreamNeeds(KSafeConfig().copy(isActive = true))
         assertEquals(
             KSafeExtension.RecordingStreamNeeds(
-                power = true, userProfile = false, heartRate = true, ambient = false,
+                power = true, userProfile = true, heartRate = true, ambient = false,
             ),
             needs,
         )

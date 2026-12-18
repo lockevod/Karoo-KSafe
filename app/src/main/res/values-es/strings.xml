@@ -264,6 +264,8 @@
     <!-- Recordatorio al iniciar ruta: el proveedor lleva > 30 días en silencio -->
     <string name="provider_warn_stale_title">KSafe: re-prueba las alertas</string>
     <string name="provider_warn_stale_detail">Sin envíos desde hace 30+ días</string>
+    <string name="emergency_silent_warn_title">KSafe: pitidos de emergencia mudos</string>
+    <string name="emergency_silent_warn_detail">Karoo en silencio y zumbador off: la alarma no sonará</string>
 
     <!-- Pantalla de Ajustes (seguridad) -->
     <string name="settings_title">Ajustes de seguridad</string>
