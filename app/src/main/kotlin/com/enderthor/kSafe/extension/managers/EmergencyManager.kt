@@ -20,6 +20,7 @@ import com.enderthor.kSafe.extension.util.renderAlertText
 import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.models.PlayBeepPattern
 import io.hammerhead.karooext.models.InRideAlert
+import io.hammerhead.karooext.models.OnAudioAlertSettings
 import io.hammerhead.karooext.models.SystemNotification
 import io.hammerhead.karooext.models.TurnScreenOn
 import kotlinx.coroutines.CancellationException
@@ -108,6 +109,13 @@ class EmergencyManager(
      * a false CHECKIN_EXPIRED SOS to contacts. Defaults to false for unit tests.
      */
     private val isRecording: () -> Boolean = { false },
+    /**
+     * Invoked right after each rider-facing non-emergency InRideAlert this manager shows
+     * (check-in pre-warning, provider warning, delivery-failed / partial notice) so the pacing
+     * arbiter keeps its quiet gap after it. Wrapped in [notifyRiderAlert]: a throw never
+     * reaches the alert path. Defaults to a no-op.
+     */
+    private val onRiderAlert: () -> Unit = {},
 ) {
     companion object {
 
@@ -188,6 +196,11 @@ class EmergencyManager(
      * a fresh emergency. See `handleSOSTap`'s IDLE branch.
      */
     fun alertJobActive(): Boolean = alertJob?.isActive == true
+
+    /** Runs [onRiderAlert] after a rider-facing InRideAlert; never throws into the alert path. */
+    private fun notifyRiderAlert() {
+        runCatching { onRiderAlert() }.onFailure { Timber.e(it, "onRiderAlert failed") }
+    }
 
     fun triggerEmergency(reason: EmergencyReason, config: KSafeConfig) {
         if (currentStatus != EmergencyStatus.IDLE) {
@@ -345,6 +358,7 @@ class EmergencyManager(
                         backgroundColor = R.color.alert_orange,
                         textColor = R.color.alert_text_white,
                     ))
+                    notifyRiderAlert()
                 }
                 calibLogger?.log(CalibrationLogger.Event.PROVIDER_NOT_READY) {
                     "provider=$active,missing=${readiness.missing.name},acked=$acked"
@@ -363,6 +377,7 @@ class EmergencyManager(
                         backgroundColor = R.color.alert_orange,
                         textColor = R.color.alert_text_white,
                     ))
+                    notifyRiderAlert()
                     val days = (now - senderConfig.lastSuccessfulSendMs) / 86_400_000L
                     calibLogger?.log(CalibrationLogger.Event.PROVIDER_STALE) {
                         "provider=$active,days_since=$days"
@@ -371,6 +386,38 @@ class EmergencyManager(
                 }
             }
         }
+    }
+
+    /**
+     * Ride-start check (karoo-ext 1.1.10 [OnAudioAlertSettings]): the Karoo's audio alerts are
+     * muted AND the HAL buzzer bypass won't run (rider turned [KSafeConfig.buzzerOnEmergencyEnabled]
+     * off, or the HAL is unavailable) → the crash countdown would be silent. With the bypass
+     * working a mute doesn't matter, so no warning then.
+     */
+    fun warnIfEmergencySilent(config: KSafeConfig, audio: OnAudioAlertSettings) {
+        val client = buzzerClient
+        val silent = emergencyBeepsSilent(
+            audioEnabled = audio.enabled,
+            headsetConnected = audio.headsetConnected,
+            buzzerSetting = config.buzzerOnEmergencyEnabled,
+            halBound = client?.ensureReady() == true,
+            halLastResult = client?.lastResult,
+        )
+        if (!silent) return
+        karooSystem.dispatch(InRideAlert(
+            id = "ksafe-emergency-silent-${System.currentTimeMillis()}",
+            icon = R.drawable.ic_ksafe,
+            title = context.getString(R.string.emergency_silent_warn_title),
+            detail = context.getString(R.string.emergency_silent_warn_detail),
+            autoDismissMs = 10_000L,
+            backgroundColor = R.color.alert_orange,
+            textColor = R.color.alert_text_white,
+        ))
+        calibLogger?.log(CalibrationLogger.Event.EMERGENCY_SILENT) {
+            "buzzer_setting=${config.buzzerOnEmergencyEnabled},audio=${audio.enabled}," +
+                "headset=${audio.headsetConnected},hal_last=${client?.lastResult}"
+        }
+        Timber.d("Emergency-silent warning: SDK beeps blocked, bypass unavailable (setting=${config.buzzerOnEmergencyEnabled})")
     }
 
     private fun providerMissingResId(m: ProviderReadiness.Missing): Int = when (m) {
@@ -545,6 +592,7 @@ class EmergencyManager(
                         textColor = com.enderthor.kSafe.R.color.alert_text_white,
                     )
                 )
+                notifyRiderAlert()
             }
         }
 
@@ -1342,6 +1390,7 @@ class EmergencyManager(
                 backgroundColor = com.enderthor.kSafe.R.color.alert_red,
                 textColor = com.enderthor.kSafe.R.color.alert_text_white,
             ))
+            notifyRiderAlert()
         } else if (Settings.canDrawOverlays(context)) {
             sosOverlay.showInfo(
                 title = context.getString(R.string.alert_delivery_failed_title),
@@ -1402,6 +1451,7 @@ class EmergencyManager(
                 backgroundColor = com.enderthor.kSafe.R.color.alert_orange,
                 textColor = com.enderthor.kSafe.R.color.alert_text_white,
             ))
+            notifyRiderAlert()
         } else if (Settings.canDrawOverlays(context)) {
             // Auto-dismiss to match the InRideAlert path (15 s). Partial delivery is an amber
             // heads-up, not the must-not-miss red failure alarm — it should not linger sticky
@@ -1419,4 +1469,23 @@ class EmergencyManager(
             ))
         }
     }
+}
+
+/**
+ * True when an emergency countdown would make no sound: SDK [PlayBeepPattern] can't play
+ * (audio alerts off, or a headset connected — karoo-ext 1.1.10 docs) AND the HAL buzzer
+ * bypass is unusable (setting off, not bound, or its last transaction failed).
+ */
+internal fun emergencyBeepsSilent(
+    audioEnabled: Boolean,
+    headsetConnected: Boolean,
+    buzzerSetting: Boolean,
+    halBound: Boolean,
+    halLastResult: BuzzerClient.BeepResult?,
+): Boolean {
+    if (audioEnabled && !headsetConnected) return false
+    val halFailed = halLastResult == BuzzerClient.BeepResult.GATED_BY_SECURITY ||
+        halLastResult == BuzzerClient.BeepResult.TRANSACT_THREW ||
+        halLastResult == BuzzerClient.BeepResult.TRANSACT_RETURNED_FALSE
+    return !(buzzerSetting && halBound && !halFailed)
 }

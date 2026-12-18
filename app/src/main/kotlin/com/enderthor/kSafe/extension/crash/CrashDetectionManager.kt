@@ -781,6 +781,14 @@ class CrashDetectionManager(
             }
         }
 
+        if (stateMachine.lastOnSideDemote) {
+            calibLogger?.log(CalibrationLogger.Event.ONSIDE_DEMOTE) {
+                "latched=%.1f,live=%.1f,speed=%.1f,gyro_peak=%.2f,gap_ms=${stateMachine.firstSilenceGapMs}".formatUs(
+                    stateMachine.lastOnSideDemoteLatchedDeg, stateMachine.lastOnSideDemoteLiveDeg,
+                    currentSpeedKmh, stateMachine.peakGyroSinceImpactRadS)
+            }
+        }
+
         // ─── Window-progress accumulators ───────────────────────────────────
         if (stateMachine.state == CrashStateMachine.State.IMPACT) {
             val deviation = abs(sample.rawMagnitude - GRAVITY)

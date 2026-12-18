@@ -100,6 +100,13 @@ class CalibrationLogger(
          * preceding SIL_IN / IMPACT_IN rows.
          */
         GAP_UPRIGHT_VETO("GAP_VETO"),
+        /**
+         * An on-side latch reached the confirm gate (speed dropped) but the mean per-sample silence
+         * angle was below the 45° on-side threshold → demoted to the upright 20 s window (no confirm yet).
+         * `latched` = angle that would have confirmed, `live` = mean per-sample angle now. A real fall
+         * that stays on its side never logs this; a `MANUAL_SOS` shortly after one would flag an FN.
+         */
+        ONSIDE_DEMOTE("ONSIDE_DEMOTE"),
         /** On-side confirm diverted into moving vigilance (angle read mid-motion). */
         VIGILANCE_ARM("VIGIL_ARM"),
         /** Moving vigilance silent-cleared a suspect confirm (sustained riding speed). */
@@ -249,6 +256,9 @@ class CalibrationLogger(
          *  > 30 days (credentials may have rotted). The rider-facing "please re-test" InRideAlert
          *  fires alongside. Payload: provider + days_since. */
         PROVIDER_STALE("PROVIDER_STALE"),
+        /** Ride started with the Karoo muted and no working buzzer bypass: emergency beeps
+         *  would be silent. The rider-facing InRideAlert fires alongside. Payload: buzzer_setting. */
+        EMERGENCY_SILENT("EMERGENCY_SILENT"),
         // ─── Fueling tracker (added 2026-05) ─────────────────────────────────
         /**
          * Snapshot of the carb tracker config at session start. Lets a reader of the CSV
@@ -280,6 +290,26 @@ class CalibrationLogger(
         FUELING_HYDRATION_PERIODIC("HYD_PERIODIC"),
         /** SHADOW over-drink verdict: logged excess reached a new 500 ml level. Never alerts. */
         FUELING_HYDRATION_OVER_SHADOW("HYD_OVER_SHADOW"),
+        /** Pacing (shadow/beta): route load or change — length, reversed, climb source, Karoo vs own climbs. */
+        PACE_ROUTE("PACE_ROUTE"),
+        /** Pacing: route position every 60 s — distance, trusted flag + reason. */
+        PACE_POS("PACE_POS"),
+        /** Pacing: advisor state entry/exit with all inputs, would_alert and suppressed_by. */
+        PACE_ADV("PACE_ADV"),
+        /** Pacing: climb block start/end — predicted vs actual arrival, W′ min, mean power, drift. */
+        PACE_CLIMB("PACE_CLIMB"),
+        /** Pacing: ride-end summary — projected vs actual kJ/kg, kJ/kg at first drift > 5 %. */
+        PACE_END("PACE_END"),
+        /** Pacing: fuel hint evaluation inside a fuel window. */
+        PACE_FUEL("PACE_FUEL"),
+        /** Pacing: partial ride-state reset on a mid-ride FTP / weight / bike-kind change. */
+        PACE_RESET("PACE_RESET"),
+        /** Pacing: shadow evaluation (re)started — reason=fresh (new ride), resume (same ride), restart (process restart mid-ride). */
+        PACE_START("PACE_START"),
+        /** Pacing: stopped mid-ride (master / logging off, service destroyed); ride state kept, no PACE_END. */
+        PACE_STOP("PACE_STOP"),
+        /** Pacing: steep walls found on route load (phase=route) and each lookahead warning (phase=warn). */
+        PACE_WALL("PACE_WALL"),
         /** Ride-end Last-ride record: final totals + whether the ride can be calibrated
          *  (`blocker=` none / NO_RIDE_TIME / TOO_SHORT / LOW_COVERAGE). The last HYD_PERIODIC
          *  can be up to 2 min stale; this is the value the calibration actually judges. */

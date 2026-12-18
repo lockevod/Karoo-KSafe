@@ -4,6 +4,7 @@ import com.enderthor.kSafe.extension.util.Clock
 import com.enderthor.kSafe.extension.util.SystemClock
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.exp
 import kotlin.math.sqrt
 
 /**
@@ -70,6 +71,8 @@ class CrashStateMachine(
         /** Minimum samples in the silence window before orientation classification kicks in.
          *  At 50 Hz this is ~100 ms — enough to filter the very first sample of jitter. */
         const val MIN_ORIENTATION_SAMPLES: Int = 5
+        /** Time constant of the recent-orientation EMA used by the on-side demotion. */
+        const val RECENT_ANGLE_TAU_MS: Double = 500.0
 
         /** Minimum samples in the IMPACT-phase orientation accumulator before
          *  the on-side speed-rise relaxation can engage. At ~50 Hz this is
@@ -190,6 +193,19 @@ class CrashStateMachine(
     @Volatile private var orientationSumY: Double = 0.0
     @Volatile private var orientationSumZ: Double = 0.0
     @Volatile private var orientationSampleCount: Int = 0
+    // Mean of the PER-SAMPLE angles vs the pre-impact reference, alongside the vector sums above.
+    // The vector average cancels when the bike lies on one side then the other; this does not.
+    // Used only by the on-side demotion. Samples taken while the reference is invalid are skipped.
+    @Volatile private var orientationAngleSumDeg: Double = 0.0
+    @Volatile private var orientationAngleCount: Int = 0
+    // Exponential mean (τ = RECENT_ANGLE_TAU_MS) of the same per-sample angles: the bike's RECENT
+    // orientation, so a bike that topples late in the window is not demoted on its upright history.
+    @Volatile private var recentAngleEmaDeg: Double = -1.0
+    @Volatile private var lastAngleSampleMs: Long = 0L
+    // Angle of the latest accumulated sample; at the confirm gate that is the still sample itself.
+    @Volatile private var lastSampleAngleDeg: Double = -1.0
+    // An on-side demotion happened in the current silence window (cleared with the window).
+    @Volatile private var demotedInWindow: Boolean = false
 
     /** Read-only view of [orientationSampleCount] for the SIL_IN calibration row. */
     val orientationSamples: Int get() = orientationSampleCount
@@ -418,6 +434,23 @@ class CrashStateMachine(
         private set
 
     /**
+     * Per-sample edge: an on-side latch reached the confirm gate but the live silence
+     * orientation was no longer on-side, so the event was demoted to the upright 20 s
+     * window instead of confirming (2026-12-07, e39ca8_7777dc). Read by the facade to
+     * emit an `ONSIDE_DEMOTE` row; cleared at the top of [onSample].
+     */
+    @Volatile var lastOnSideDemote: Boolean = false
+        private set
+
+    /** Latched on-side angle that would have confirmed; meaningful when [lastOnSideDemote]. */
+    @Volatile var lastOnSideDemoteLatchedDeg: Double = -1.0
+        private set
+
+    /** Live silence-window angle that triggered the demotion; meaningful when [lastOnSideDemote]. */
+    @Volatile var lastOnSideDemoteLiveDeg: Double = -1.0
+        private set
+
+    /**
      * Peak gyroscope magnitude (rad/s) seen from the moment IMPACT was entered
      * through the current SILENCE_CHECK window. Reset to the impact sample's
      * gyro on IMPACT entry, then `max`-accumulated every IMPACT / SILENCE_CHECK
@@ -449,6 +482,7 @@ class CrashStateMachine(
         lastCadenceGateSuppressedAngleDeg = -1.0
         lastGapUprightVeto = false
         lastGapUprightVetoAngleDeg = -1.0
+        lastOnSideDemote = false
 
         return when (state) {
             State.MONITORING -> handleMonitoring(sample, now)
@@ -542,6 +576,12 @@ class CrashStateMachine(
         orientationSumY = 0.0
         orientationSumZ = 0.0
         orientationSampleCount = 0
+        orientationAngleSumDeg = 0.0
+        orientationAngleCount = 0
+        recentAngleEmaDeg = -1.0
+        lastAngleSampleMs = 0L
+        lastSampleAngleDeg = -1.0
+        demotedInWindow = false
         lockedEffectiveSilenceMs = 0L
         preImpactRef = PreImpactRef.INVALID
         firstSilenceGapMs = 0L
@@ -578,6 +618,12 @@ class CrashStateMachine(
         orientationSumY = 0.0
         orientationSumZ = 0.0
         orientationSampleCount = 0
+        orientationAngleSumDeg = 0.0
+        orientationAngleCount = 0
+        recentAngleEmaDeg = -1.0
+        lastAngleSampleMs = 0L
+        lastSampleAngleDeg = -1.0
+        demotedInWindow = false
         lockedEffectiveSilenceMs = 0L
         preImpactRef = PreImpactRef.INVALID
         firstSilenceGapMs = 0L
@@ -678,6 +724,7 @@ class CrashStateMachine(
             orientationSumY += sample.accelY
             orientationSumZ += sample.accelZ
             orientationSampleCount++
+            accumulateSampleAngle(sample)
         }
 
         // On-side relaxation: bypass the speed gate when there is decisive
@@ -910,6 +957,7 @@ class CrashStateMachine(
             orientationSumY += sample.accelY
             orientationSumZ += sample.accelZ
             orientationSampleCount++
+            accumulateSampleAngle(sample)
         }
 
         val speedDropOk = isSpeedDropConfirmed()
@@ -945,6 +993,52 @@ class CrashStateMachine(
         // retry budget. The ≥ 60° threshold here is the same gate that fired
         // IMPACT-relax — a marginal lean cannot exploit the composed path.
         val isStill = if (onSideRelaxed) accelOk else (accelOk && speedDropOk)
+
+        // On-side demotion (2026-12-07, field FP e39ca8_7777dc). The on-side latch is taken from
+        // as few as MIN_ORIENTATION_SAMPLES (~0.1 s at 50 Hz), so a momentary tilt can latch it;
+        // CR2 then keeps it through every bump and onSideRelaxed drops the speed requirement.
+        // Re-check at the confirm gate: if the window's live orientation is no longer on-side, the
+        // bike is not on the ground — hand the event to the upright regime (20 s window, stillness
+        // AND speed drop, then the R6-F/R6-G vetoes) instead of confirming or dropping it. A still,
+        // tilted bike therefore still confirms, 20 s later. Corpus replay (2026-12-07): every
+        // probable real fall on record reads ≥ 61° live, so none is affected.
+        //
+        // Two guards from the 2026-12-07 review. (1) Only once the speed has dropped: demoting a bike
+        // still rolling/sliding on its side would drop the on-side speed exemption, every moving
+        // sample would then reset the window (CR2 off) and the retry budget could expire with no
+        // alert. Above the confirm speed the latch stays and MovingVigilance handles it, as before.
+        // (2) The MEAN PER-SAMPLE angle, not the angle of the mean vector: a bike lying on one side
+        // then the other averages its gravity vectors back toward the reference, while every sample
+        // is on-side. When the window was already the 20 s one (gap regime / CR3 carry-forward) the
+        // clock is not restarted: the event goes straight to the confirm gate below with the
+        // relaxation off, so the demotion never pushes a confirm past the retry budget.
+        if (isStill && speedDropOk && (now - silenceStartedMs) >= effectiveSilenceMs &&
+            lastOrientationAngleDeg >= thresholds.uprightAngleThresholdDegrees) {
+            val mean = meanSampleAngleDeg()
+            val restartsWindow = effectiveSilenceMs < thresholds.silenceDurationUprightMs
+            // (3) Codex review: the RECENT orientation (0.5 s EMA) AND the current still sample must
+            // agree (a bike that just toppled — even in the last 100 ms, before the EMA catches up — keeps
+            // the short confirm), and a restarted 20 s window must fit in the remaining retry
+            // budget — otherwise one later bump could drop the crash. Either failing → no
+            // demotion, i.e. exactly the pre-change behaviour.
+            val fitsBudget = !restartsWindow ||
+                now + thresholds.silenceDurationUprightMs <= silenceCheckEnteredMs + thresholds.impactWindowMs * 2
+            if (mean >= 0.0 && mean < thresholds.uprightAngleThresholdDegrees &&
+                recentAngleEmaDeg >= 0.0 && recentAngleEmaDeg < thresholds.uprightAngleThresholdDegrees &&
+                lastSampleAngleDeg >= 0.0 && lastSampleAngleDeg < thresholds.uprightAngleThresholdDegrees &&
+                fitsBudget) {
+                lastOnSideDemote = true
+                lastOnSideDemoteLatchedDeg = lastOrientationAngleDeg
+                lastOnSideDemoteLiveDeg = mean
+                lastOrientationAngleDeg = mean
+                demotedInWindow = true
+                if (restartsWindow) {
+                    lockedEffectiveSilenceMs = thresholds.silenceDurationUprightMs
+                    silenceStartedMs = now
+                    return Decision.None
+                }
+            }
+        }
 
         return when {
             isStill && (now - silenceStartedMs) >= effectiveSilenceMs -> {
@@ -1033,7 +1127,9 @@ class CrashStateMachine(
                 // In the gap regime use the angle just measured at the gate (the latched
                 // lastOrientationAngleDeg is -1.0 there); elsewhere use the latched value.
                 lastConfirmedGapMs = firstSilenceGapMs
-                lastConfirmedAngleDeg = if (gapRegime) vetoAngle else lastOrientationAngleDeg
+                // After an on-side demotion the latched value is the demotion-time angle; report the
+                // live one at confirmation so pre_impact_angle matches the logged sil_x/y/z.
+                lastConfirmedAngleDeg = if (gapRegime || demotedInWindow) vetoAngle else lastOrientationAngleDeg
                 lastConfirmedPeakGyroRadS = peakGyroSinceImpactRadS
                 resetTimers()
                 resetSilenceWindow()
@@ -1141,6 +1237,28 @@ class CrashStateMachine(
      * Consumed by [computeEffectiveSilenceMs] (latch decision in SILENCE_CHECK)
      * and by [handleImpact] (on-side relaxation gate — Task 4).
      */
+    /** Add this sample's own angle vs the pre-impact reference to the per-sample mean (on-side demotion). */
+    private fun accumulateSampleAngle(sample: SensorSample) {
+        if (!preImpactRef.valid) return
+        val sMag = sqrt(sample.accelX * sample.accelX + sample.accelY * sample.accelY + sample.accelZ * sample.accelZ)
+        val rMag = sqrt(preImpactRef.x * preImpactRef.x + preImpactRef.y * preImpactRef.y + preImpactRef.z * preImpactRef.z)
+        if (sMag < EPSILON || rMag < EPSILON) return
+        val cos = ((sample.accelX * preImpactRef.x + sample.accelY * preImpactRef.y + sample.accelZ * preImpactRef.z)
+                   / (sMag * rMag)).coerceIn(-1.0, 1.0)
+        val angle = Math.toDegrees(acos(cos))
+        orientationAngleSumDeg += angle
+        orientationAngleCount++
+        val dt = (sample.timestampMs - lastAngleSampleMs).coerceAtLeast(0L).toDouble()
+        recentAngleEmaDeg = if (recentAngleEmaDeg < 0.0) angle
+            else recentAngleEmaDeg + (angle - recentAngleEmaDeg) * (1.0 - exp(-dt / RECENT_ANGLE_TAU_MS))
+        lastAngleSampleMs = sample.timestampMs
+        lastSampleAngleDeg = angle
+    }
+
+    /** Mean per-sample angle vs the pre-impact reference; -1.0 under [MIN_ORIENTATION_SAMPLES]. */
+    private fun meanSampleAngleDeg(): Double =
+        if (orientationAngleCount < MIN_ORIENTATION_SAMPLES) -1.0 else orientationAngleSumDeg / orientationAngleCount
+
     private fun currentOrientationAngleDeg(): Double {
         if (orientationSampleCount < MIN_ORIENTATION_SAMPLES) return -1.0
         if (!preImpactRef.valid) return -1.0
@@ -1188,6 +1306,12 @@ class CrashStateMachine(
         orientationSumY = 0.0
         orientationSumZ = 0.0
         orientationSampleCount = 0
+        orientationAngleSumDeg = 0.0
+        orientationAngleCount = 0
+        recentAngleEmaDeg = -1.0
+        lastAngleSampleMs = 0L
+        lastSampleAngleDeg = -1.0
+        demotedInWindow = false
         lockedEffectiveSilenceMs = 0L
         lastOrientationAngleDeg = -1.0
     }
