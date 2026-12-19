@@ -283,6 +283,10 @@ Algorithm internals (for contributors):
 - Thanks to **[jspv](https://github.com/jspv)** for spotting that coasting with a power meter added heart-rate calories, and for the fix ([#39](https://github.com/lockevod/Karoo-KSafe/pull/39)).
 - Thanks to **[Tim Kluge (timklge)](https://github.com/timklge)** for [**karoo-headwind**](https://github.com/timklge/karoo-headwind). When installed alongside KSafe, headwind publishes real meteo data (ambient temperature, humidity) as Karoo streams that the **Hydration tab's dynamic sweat-rate estimator** consumes instead of the device's heat-biased onboard temperature sensor — a noticeably better hydration target on hot rides. KSafe degrades cleanly to the onboard sensor when headwind isn't installed.
 
+## License
+
+KSafe is released under the [MIT License](LICENSE).
+
 ## Useful links
 
 - [Karoo Extensions Framework](https://github.com/hammerheadnav/karoo-ext)
