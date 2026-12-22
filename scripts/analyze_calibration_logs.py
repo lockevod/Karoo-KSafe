@@ -50,7 +50,7 @@ Event catalogue understood by this script:
   Pacing advisor (shadow/live; analysed by pacing_summary):
     PACE_ROUTE (src, karoo_n, karoo_ok, own_n, sig_n, blocks_n), PACE_POS
     (pos_m, trusted, reason), PACE_ADV (state, would_alert, suppressed_by, live),
-    PACE_FUEL (reason incl. carb_reminder_due; overlap=carb_after_hint rows), PACE_CLIMB (phase=start|end, pred_s_first, actual_s),
+    PACE_FUEL (reason incl. carb_reminder_due; overlap=carb_after_hint rows), PACE_CLIMB (phase=start|end|ease, pred_s_first, actual_s, p3_w, after_ease_w),
     PACE_END (kjkg_at_drift5, moving_s, power_cov), PACE_START (reason=fresh|resume|restart),
     PACE_STOP (reason, mid-ride stop), PACE_RESET (reason=weight|ftp|kind)
 
@@ -914,6 +914,11 @@ def pacing_summary(paths: list[Path]) -> None:
             if d.get("phase") == "start" and p_ is not None and a_ is not None:
                 errs.append(abs(p_ - a_))
         out.append(f"    PACE_CLIMB |pred_s_first - actual_s|: {_med_p90(errs)}")
+        ease = [d for _, d in by["PACE_CLIMB"] if d.get("phase") == "ease"]
+        after = [(d.get("block"), d.get("after_ease_w")) for _, d in by["PACE_CLIMB"] if _to_float(d.get("after_ease_w")) is not None]
+        if ease:
+            out.append(f"    in-climb ease cue (shadow): {[(d.get('block'), d.get('p3_w'), d.get('cap_w')) for d in ease]}  (block, p3_w, cap_w)"
+                       f"  after_ease_w: {after or 'none'}")
         knees = [d.get("kjkg_at_drift5") for _, d in by["PACE_END"] if _to_float(d.get("kjkg_at_drift5")) is not None]
         out.append(f"    PACE_END kjkg_at_drift5 (knee calibration): {knees or 'none'}")
     if covs:

@@ -40,8 +40,8 @@ class RouteWallsTest {
         assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_500.0 to 160.0, 3_000.0 to 160.0)).isEmpty())
     }
 
-    @Test fun `16 percent over only 60 m is not a wall`() {
-        assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_060.0 to 109.6, 3_000.0 to 109.6)).isEmpty())
+    @Test fun `15 percent over only 60 m is not a wall`() {
+        assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_060.0 to 109.0, 3_000.0 to 109.0)).isEmpty())
     }
 
     @Test fun `a steep descent is not a wall`() {
@@ -58,5 +58,10 @@ class RouteWallsTest {
     @Test fun `two ramps 1 km apart are two walls`() {
         assertEquals(2, RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_150.0 to 125.0, 2_150.0 to 125.0,
             2_300.0 to 150.0, 3_000.0 to 150.0)).size)
+    }
+
+    // Field 2026-12-08: a real 20 % ramp the Karoo profile smooths to 13.5 % over 100 m.
+    @Test fun `a ramp smoothed to 13_5 percent over 100 m is a wall`() {
+        assertEquals(1, RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_100.0 to 113.5, 3_000.0 to 113.5)).size)
     }
 }

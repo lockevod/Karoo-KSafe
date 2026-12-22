@@ -33,12 +33,19 @@ class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleA
         return gain
     }
 
+    /** Effort of a stretch in climbing metres: its gain plus [FLAT_COST] per metre ridden. */
+    fun climbCost(fromM: Double, toM: Double): Double =
+        gainBetween(fromM, toM) + FLAT_COST * (toM.coerceIn(0.0, totalM) - fromM.coerceIn(0.0, totalM)).coerceAtLeast(0.0)
+
     fun reversed(): ElevationProfile {
         val n = distM.size; val t = totalM
         return ElevationProfile(DoubleArray(n) { t - distM[n - 1 - it] }, DoubleArray(n) { eleM[n - 1 - it] })
     }
 
     companion object {
+        /** Rolling + air resistance as an equivalent slope, fitted on 35 real gravel rides. */
+        const val FLAT_COST = 0.014
+
         fun fromKaroo(encoded: String?): ElevationProfile? {
             if (encoded.isNullOrEmpty()) return null
             val pts = Polyline.decode(encoded, precision = 1)

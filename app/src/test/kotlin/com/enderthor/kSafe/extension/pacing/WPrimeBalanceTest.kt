@@ -48,4 +48,13 @@ class WPrimeBalanceTest {
         val w = WPrimeBalance(250, 15_000.0); w.onPower(250, 0); feed(w, 400, 60)
         assertTrue(w.projectPct(300.0, 150.0) > w.pct)
     }
+
+    @Test fun `recent mean covers only the last samples, across the ring wrap`() {
+        val w = WPrimeBalance(250, 15_000.0); w.onPower(200, 0)
+        assertEquals(null, w.recentMeanW(180))
+        feed(w, 200, 1100)
+        feed(w, 300, 180)
+        assertEquals(300.0, w.recentMeanW(180)!!, 0.01)
+        assertEquals(250.0, w.recentMeanW(360)!!, 0.01)
+    }
 }

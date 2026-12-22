@@ -11,13 +11,14 @@ data class Wall(val startM: Double, val endM: Double, val avgGradePct: Double, v
 /**
  * Steep-wall detector on the route elevation profile: ≥ [LONG_GRADE_PCT] averaged over [LONG_WINDOW_M], or
  * ≥ [SHORT_GRADE_PCT] over [SHORT_WINDOW_M] (a short kick). Ramps closer than [MERGE_GAP_M] are one wall.
- * Limited by the profile's point spacing: a kick shorter than it is averaged out.
+ * Limited by the profile's point spacing: a kick shorter than it is averaged out. The Karoo profile is also smoother
+ * than the road (field 2026-12-08: a real 20 % ramp reads 14.8 % / 50 m), so the limits sit below what they aim for.
  */
 object RouteWalls {
     const val LONG_WINDOW_M = 100.0
-    const val LONG_GRADE_PCT = 15.0
+    const val LONG_GRADE_PCT = 13.0
     const val SHORT_WINDOW_M = 50.0
-    const val SHORT_GRADE_PCT = 18.0
+    const val SHORT_GRADE_PCT = 16.0
     private const val STEP_M = 10.0
     private const val MERGE_GAP_M = 100.0
     /** Start / end trimmed to where the slope really is steep (the windows overhang flat ground). */

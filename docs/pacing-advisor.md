@@ -19,11 +19,15 @@ The HR-only estimate also needs **age and sex** (Carbs tab → Rider physiology)
 ## How it works
 It looks at the climbs ahead — the Karoo route climbs, confirmed against the route elevation; on reversed routes KSafe detects climbs itself — and at your measured state: accumulated work, HR/power drift on steady efforts and W′ balance. It also learns your speed per gradient from your rides (stored locally on the Karoo) to time the alerts.
 
-Without power, accumulated work is estimated from heart rate (Keytel, HR + age + sex + weight — the same formula as the carb tracker), reading 1 kcal burned as about 1 kJ of work. Being an estimate, it raises Conserva only when the projection is 10 % past the limit; drift, High margin and W′ stay power-only.
+The work left is projected from the terrain: the work you have needed so far on the route per metre climbed (each km ridden counts as 14 m of climbing), applied to what remains. A hard opening climb is therefore not read as the pace of the whole ride.
+
+Without power, accumulated work is estimated from heart rate (Keytel, HR + age + sex + weight — the same formula as the carb tracker), reading 1 kcal burned as about 1 kJ of work. Being an estimate, it raises Conserva only when the projection is 10 % past the limit; drift, High margin and W′ stay power-only. Once a ride has had about a minute of power, the heart-rate estimate is not used for the rest of it: the two scales differ, and a short dropout would raise a false Conserva.
 
 The ease-off cue is separate and works with or without power: when your mean HR over the last 5 moving minutes is at or above the lower bound of your Karoo HR zone 4, a climb is about 5 min ahead and over 40 % of the ride is left. It is not raised for a climb already flagged Conserva or High margin.
 
-The steep-ramp warning is separate too and needs no sensor. KSafe scans the route elevation for ramps of **≥ 15 % over 100 m** or **≥ 18 % over 50 m**. Ramps less than 100 m apart count as one. It warns once per ramp, about **30 s before it at your current speed**, whether you arrive descending or climbing. When you are slow it warns within the last 100 m instead. It never warns once you are on the ramp, or for a ramp more than 600 m away.
+The steep-ramp warning is separate too and needs no sensor. KSafe scans the route elevation for ramps of **≥ 13 % over 100 m** or **≥ 16 % over 50 m** (the route elevation is smoother than the road, so a real 20 % ramp can read under 15 %). Ramps less than 100 m apart count as one. It warns once per ramp, about **30 s before it at your current speed**, whether you arrive descending or climbing. When you are slow it warns within the last 100 m instead. It never warns once you are on the ramp, or for a ramp more than 600 m away.
+
+With calibration logging on, KSafe also evaluates an ease-off cue **inside** a climb (W′ under 60 % and the last 3 min of power would empty it before the top). It is only logged for now, never shown.
 
 ## Alerts
 | Alert | Meaning |
@@ -41,7 +45,7 @@ Alerts are rare:
 - At most one pacing alert at a time, and at most one per 10 min (a harder later climb may come after 3 min; so may that climb's Conserva / High margin after an ease-off cue).
 - No double "eat": the fuel hint is skipped when the carb tracker reminded you in the last 15 min or a timed carb reminder is due within 15 min. Once shown, the hint counts as the carb deficit reminder: that reminder's interval restarts from the hint, so the next carb reminder comes at most one interval (your setting, longer only if you ignored several reminders) after it.
 - Once per climb.
-- The steep-ramp warning is the exception, because it is about the terrain right ahead. Only an SOS or a recent medical alert holds it back, and it holds other alerts back for just 20 s.
+- The steep-ramp warning is the exception, because it is about the terrain right ahead. Only an SOS or a recent medical alert holds it back (a heart-rate drift warning does not), and it holds other alerts back for just 20 s.
 - Never while stopped or off-route, never during an SOS, countdown or SOS retry, nor within 3 min after it.
 
 Advice is withheld when data is missing or stale.

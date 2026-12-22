@@ -72,4 +72,13 @@ class AlertArbiterTest {
         val a = AlertArbiter(); a.recordFired(AlertSource.PACING, "CONSERVE#1", 0.3, 0)
         assertFalse(a.evaluate(AlertCandidate(AlertSource.FUEL_HINT, "FUEL#1", 0.5), 2 * min, false).fire)
     }
+
+    @Test fun `a heart-rate drift warning gaps pacing but not a wall`() {
+        val a = AlertArbiter(); a.recordExternal(AlertSource.WELLNESS, 0)
+        assertTrue(a.evaluate(AlertCandidate(AlertSource.WALL, "WALL#r#1000", 0.18), 30_000, false).fire)
+        assertEquals("gap:WELLNESS", a.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 0.5), 1 * min, false).suppressedBy)
+        assertEquals("gap:WELLNESS", a.evaluate(AlertCandidate(AlertSource.FUEL_HINT, "FUEL#1", 0.5), 1 * min, false).suppressedBy)
+        a.recordExternal(AlertSource.MEDICAL, 0)
+        assertEquals("gap:MEDICAL", a.evaluate(AlertCandidate(AlertSource.WALL, "WALL#r#1000", 0.18), 30_000, false).suppressedBy)
+    }
 }

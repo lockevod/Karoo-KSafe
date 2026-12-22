@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class PacingView(val state: PacingState, val recoverW: Boolean, val wPct: Double?, val trusted: Boolean, val nextBlockKm: Double?, val hasPower: Boolean = true,
@@ -125,7 +126,13 @@ class PacingManager(
     private var predBlock: Int? = null; private var predFirstAtMs = 0L; private var predFirstS = 0.0
     private var predLastAtMs = 0L; private var predLastS = 0.0
     private var inBlock: ClimbBlock? = null; private var blockWMin: Double? = null
-    private var blockKj0 = 0.0; private var blockMov0 = 0.0
+    private var blockKj0 = 0.0; private var blockMov0 = 0.0; private var blockAtMs = 0L
+    // In-climb ease-off cue (shadow only): block already evaluated, and the work at that moment
+    private var easeBlock: Int? = null; private var easeKj0: Double? = null; private var easeMov0 = 0.0
+    // Work per unit of route effort, one per work source
+    private var powerWork = RouteWork(); private var hrWork = RouteWork()
+    private var lastTickPosM: Double? = null
+    private var lastTickKj = 0.0; private var lastTickPowerS = 0.0; private var lastTickHrKj = 0.0; private var lastTickHrS = 0.0
 
     /** A ride session exists that has not ended: [start] with resume keeps it, [stop] at the ride end closes it. */
     private var sessionLive = false
@@ -167,6 +174,9 @@ class PacingManager(
         odometerM = 0.0; movingS = 0.0; lastSpeedAtMs = null; moving = false; lastPowerAtMs = null
         tickN = 0; lastTickOdoM = 0.0; lastTickMovingS = 0.0; firstProjFinish = null; lastProjFinish = null
         predBlock = null; inBlock = null; blockWMin = null; wallsWarned.clear()
+        easeBlock = null; easeKj0 = null
+        powerWork = RouteWork(); hrWork = RouteWork(); lastTickPosM = null
+        lastTickKj = 0.0; lastTickPowerS = 0.0; lastTickHrKj = 0.0; lastTickHrS = 0.0
         lastCarbAlertMs = null; lastFuelHintMs = null; lastMedicalMs = null
         hrSignals = HrSignals(); lastSrc = "none"
         path?.let { projector = RouteProjector(it) }
@@ -247,7 +257,7 @@ class PacingManager(
             val pts = Polyline.decode(state.routePolyline).let { if (state.reversed) it.reversed() else it }
             if (pts.size < 2) { route = state; path = null; projector = null; profile = null; climbs = emptyList(); blocks = emptyList(); karooClimbs = emptyList(); walls = emptyList(); return }
             p = PolylinePath(pts)
-            path = p; projector = RouteProjector(p)
+            path = p; projector = RouteProjector(p); lastTickPosM = null
             profile = ElevationProfile.fromKaroo(state.routeElevationPolyline)?.let { if (state.reversed) it.reversed() else it }
             karooClimbs = state.climbs
             walls = profile?.let { RouteWalls.detect(it) } ?: emptyList()
@@ -383,7 +393,7 @@ class PacingManager(
         val now = clock()
         arbiter.recordExternal(source, now)
         when (source) {
-            AlertSource.MEDICAL -> lastMedicalMs = now
+            AlertSource.MEDICAL, AlertSource.WELLNESS -> lastMedicalMs = now
             AlertSource.FUEL_DEFICIT, AlertSource.FUEL_TIME -> {
                 lastCarbAlertMs = now
                 // Residual double "eat" (the tracker's lookahead missed): visible in the log, not silent.
@@ -482,6 +492,7 @@ class PacingManager(
         val dOdo = odometerM - lastTickOdoM; val dMov = movingS - lastTickMovingS
         lastTickOdoM = odometerM; lastTickMovingS = movingS
         val prof = profile
+        learnRouteWork(prof, pos, dOdo, dMov)
         if (started && gradePaceLoaded && trusted && prof != null && movingNow && dOdo > 0 && dMov > 0) gradePace.learn(kind, prof.gradeAt(pos!!), dOdo, dMov)
         if (started && movingS - lastSaveMovingS >= SAVE_EVERY_MOVING_S) saveGradePace()
         if (prof != null && blocksAtMs.let { it == null || now - it >= BLOCKS_REFRESH_MS }) recomputeBlocks()
@@ -489,10 +500,12 @@ class PacingManager(
         val fs = fatigue; val wp = wPrime; val hs = hrSignals
         val wTrusted = wp?.trusted == true
         val hasPower = lastPowerAtMs?.let { now - it <= POWER_STALE_MS } == true
-        // Power wins. Without it, the HR work estimate only with fresh HR over ≥ 90 % of the moving time.
+        // Power wins. Without it, the HR work estimate only with fresh HR over ≥ 90 % of the moving time, and never on
+        // a ride that has had power: the two scales differ (1.8× on real rides), so a dropout would jump to CONSERVE.
         val hrFresh = lastHr != null && lastHrAtMs?.let { now - it <= HR_STALE_MS } == true
         val hrCov = hrCoverage()
-        val hrSrc = !hasPower && hrFresh && hrCov != null && hrCov >= PacingAdvisor.MIN_HR_COVERAGE
+        val powerRide = (fs?.movingSeconds ?: 0.0) >= POWER_RIDE_S
+        val hrSrc = !hasPower && !powerRide && hrFresh && hrCov != null && hrCov >= PacingAdvisor.MIN_HR_COVERAGE
         val src = if (hasPower) "power" else if (hrSrc) "hr" else "none"
         lastSrc = src
         val kj = if (hrSrc) (if (weightKg > 0) hs.kj / weightKg else 0.0) else fs?.kjPerKg ?: 0.0
@@ -514,8 +527,13 @@ class PacingManager(
             remainingS = secondsBetween(pos!!, p!!.totalM)
             next?.let { toNextM = it.startM - pos; toNextS = secondsBetween(pos, it.startM) }
             if (weightKg > 0 && sampled) {
-                projFinish = kj + meanW * remainingS / 1000.0 / weightKg
-                projTop = next?.let { kj + meanW * secondsBetween(pos, it.endM) / 1000.0 / weightKg }
+                val work = if (hrSrc) hrWork else powerWork
+                // No profile = no terrain to scale by: mean power over the remaining time.
+                fun projTo(endM: Double): Double? =
+                    (if (prof != null) work.kjFor(prof.climbCost(pos, endM)) else meanW * secondsBetween(pos, endM) / 1000.0)
+                        ?.let { kj + it / weightKg }
+                projFinish = projTo(p.totalM)
+                projTop = next?.let { projTo(it.endM) }
             }
             if (wTrusted && sampled && !hrSrc) projWAtBlock = toNextS?.let { wp!!.projectPct(it, meanW) }
             if (firstProjFinish == null) firstProjFinish = projFinish
@@ -625,7 +643,7 @@ class PacingManager(
             "pos_m=${f(pos, 0)},trusted=$trusted,reason=${rp.reason},odo_m=${f(odometerM, 0)}," +
                 "pwr_age_s=${f(lastPowerAtMs?.let { (now - it) / 1000.0 }, 0)}"
         }
-        if (trusted) trackClimbs(pos!!, next, toNextS, now, wPct, drift)
+        if (trusted) trackClimbs(pos!!, next, toNextS, now, wPct, drift, movingNow)
 
         prevState = d.state; prevRecoverW = d.recoverW
         _view.value = PacingView(d.state, d.recoverW, wPct, trusted, toNextM?.div(1000.0), hasPower, hrSrc)
@@ -649,7 +667,42 @@ class PacingManager(
         return v
     }
 
-    private fun trackClimbs(pos: Double, next: ClimbBlock?, toNextS: Double?, now: Long, wPct: Double?, drift: Double?) {
+    /** Adds the stretch since the previous tick, only when both ends are on the route, the route distance matches the
+     *  odometer (no detour, no position jump) and the source measured ≥ 90 % of its moving time. */
+    private fun learnRouteWork(prof: ElevationProfile?, pos: Double?, dOdo: Double, dMov: Double) {
+        val from = lastTickPosM; lastTickPosM = pos
+        val kj = fatigue?.kj ?: 0.0; val pS = fatigue?.movingSeconds ?: 0.0
+        val hKj = hrSignals.kj; val hS = hrSignals.seconds
+        val dKj = kj - lastTickKj; val dPs = pS - lastTickPowerS; val dHkj = hKj - lastTickHrKj; val dHs = hS - lastTickHrS
+        lastTickKj = kj; lastTickPowerS = pS; lastTickHrKj = hKj; lastTickHrS = hS
+        if (prof == null || from == null || pos == null || pos <= from || dMov <= 0) return
+        if (abs((pos - from) - dOdo) > maxOf(ROUTE_WORK_SLACK_M, 0.3 * dOdo)) return
+        val cost = prof.climbCost(from, pos)
+        if (dPs >= 0.9 * dMov) powerWork.add(cost, dKj)
+        if (dHs >= 0.9 * dMov) hrWork.add(cost, dHkj)
+    }
+
+    /**
+     * Ease-off cue INSIDE a climb, shadow only: logged, never shown, until field logs justify it. Once per block, after
+     * [EASE_AFTER_MS] in it, when W′ is already below [EASE_W_PCT] and the last 3 min of power would empty it by the top.
+     */
+    private fun evaluateEase(b: ClimbBlock, pos: Double, now: Long, wPct: Double?, movingNow: Boolean) {
+        if (easeBlock == b.key || !movingNow || now - blockAtMs < EASE_AFTER_MS) return
+        if (wPct == null || wPct >= EASE_W_PCT || pos - b.startM >= EASE_MAX_FRAC * b.lengthM) return
+        val wp = wPrime ?: return
+        val toTopS = secondsBetween(pos, b.endM); if (toTopS < EASE_MIN_TO_TOP_S) return
+        val p3 = wp.recentMeanW(EASE_POWER_SAMPLES) ?: return
+        val atTop = wp.projectPct(toTopS, p3); if (atTop > EASE_TOP_PCT) return
+        easeBlock = b.key; easeKj0 = fatigue?.kj; easeMov0 = fatigue?.movingSeconds ?: 0.0
+        val v = arbiter.evaluate(AlertCandidate(AlertSource.PACING, "EASE#${b.key}", INTENSITY_SEV), now, emergencyActive || emergencyProbe())
+        calibLogger?.log(Event.PACE_CLIMB) {
+            "phase=ease,block=${b.key},pos_m=${f(pos, 0)},to_top_s=${f(toTopS, 0)},w_pct=${f(wPct, 2)},p3_w=${f(p3, 0)}," +
+                "w_top=${f(atTop, 2)},cap_w=${f(wp.emptyingPowerW(toTopS), 0)},ftp=$ftp," +
+                "would_alert=${v.fire},suppressed_by=${v.suppressedBy ?: "none"},shown=false"
+        }
+    }
+
+    private fun trackClimbs(pos: Double, next: ClimbBlock?, toNextS: Double?, now: Long, wPct: Double?, drift: Double?, movingNow: Boolean) {
         if (next != null && toNextS != null) {
             if (predBlock != next.key) { predBlock = next.key; predFirstAtMs = now; predFirstS = toNextS }
             predLastAtMs = now; predLastS = toNextS
@@ -661,15 +714,19 @@ class PacingManager(
             if (pos < cur.startM || pos > cur.endM) {
                 val dMov = (fs?.movingSeconds ?: 0.0) - blockMov0
                 val meanW = if (dMov > 0) ((fs?.kj ?: 0.0) - blockKj0) * 1000.0 / dMov else null
+                val easeW = easeKj0?.takeIf { easeBlock == cur.key }?.let { kj0 ->
+                    val s = (fs?.movingSeconds ?: 0.0) - easeMov0
+                    if (s > 0) ((fs?.kj ?: 0.0) - kj0) * 1000.0 / s else null
+                }
                 calibLogger?.log(Event.PACE_CLIMB) {
-                    "phase=end,block=${cur.key},w_min=${f(blockWMin, 2)},mean_w=${f(meanW, 0)},drift=${f(drift)}"
+                    "phase=end,block=${cur.key},w_min=${f(blockWMin, 2)},mean_w=${f(meanW, 0)},drift=${f(drift)},after_ease_w=${f(easeW, 0)}"
                 }
                 inBlock = null
-            }
+            } else evaluateEase(cur, pos, now, wPct, movingNow)
         }
         if (inBlock == null) {
             val b = blocks.firstOrNull { pos >= it.startM && pos <= it.endM } ?: return
-            inBlock = b; blockWMin = wPct; blockKj0 = fs?.kj ?: 0.0; blockMov0 = fs?.movingSeconds ?: 0.0
+            inBlock = b; blockAtMs = now; blockWMin = wPct; blockKj0 = fs?.kj ?: 0.0; blockMov0 = fs?.movingSeconds ?: 0.0
             val tracked = predBlock == b.key
             calibLogger?.log(Event.PACE_CLIMB) {
                 "phase=start,block=${b.key},len_m=${f(b.lengthM, 0)},gain_m=${f(b.gainM, 0)}," +
@@ -714,6 +771,15 @@ class PacingManager(
         const val WALL_LEAD_MAX_M = 600.0
         /** Below a CONSERVE (≥ 1 past the knee): a harder later CONSERVE can still bypass the pacing rate. */
         const val INTENSITY_SEV = 0.5
+        /** This much metered moving time makes it a power ride: no HR work estimate for the rest of it. */
+        const val POWER_RIDE_S = 60.0
+        const val ROUTE_WORK_SLACK_M = 50.0
+        const val EASE_AFTER_MS = 180_000L
+        const val EASE_POWER_SAMPLES = 180
+        const val EASE_W_PCT = 0.60
+        const val EASE_TOP_PCT = 0.05
+        const val EASE_MAX_FRAC = 0.8
+        const val EASE_MIN_TO_TOP_S = 300.0
         const val FUEL_OVERLAP_MS = 15 * 60_000L
         const val COND_SUSTAIN_MS = 90_000L
         const val BLOCKS_REFRESH_MS = 5 * 60_000L
