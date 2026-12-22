@@ -677,8 +677,10 @@ class PacingManager(
         if (prof == null || from == null || pos == null || pos <= from || dMov <= 0) return
         if (abs((pos - from) - dOdo) > maxOf(ROUTE_WORK_SLACK_M, 0.3 * dOdo)) return
         val gain = prof.gainBetween(from, pos); val flat = prof.pedalledBetween(from, pos)
-        if (dPs >= 0.9 * dMov) powerWork.add(gain, flat, dKj)
-        if (dHs >= 0.9 * dMov) hrWork.add(gain, flat, dHkj)
+        // Work done on descents must not raise the flat rate (HR work keeps adding up while coasting).
+        val share = (flat / (pos - from)).coerceAtMost(1.0)
+        if (dPs >= 0.9 * dMov) powerWork.add(gain, flat, dKj * share)
+        if (dHs >= 0.9 * dMov) hrWork.add(gain, flat, dHkj * share)
     }
 
     /**

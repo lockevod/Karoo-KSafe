@@ -836,4 +836,17 @@ class PacingManagerTest {
         val (proj, actual) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.destructured
         assertEquals(12.3 * 24 / 70, proj.toDouble() - actual.toDouble(), 0.6)
     }
+
+    @Test fun `work done on an opening descent does not raise the flat rate, with power or heart rate`() {
+        for (power in listOf(200, null)) {
+            now = 0; logRows.clear(); val m = loggingManager(knee = 100.0)
+            m.onUserProfile(hrProfile()); m.setRider(40, RiderSex.MALE)
+            m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 600.0, 9_000.0 to 150.0, 22_264.0 to 150.0)))); m.start()
+            ride(m, power = power, accuracyM = 5.0, seconds = 900)    // 7.5 km, all downhill at 5 %
+            m.stop(endOfRide = true)
+            val (proj, actual) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.destructured
+            if (power != null) assertEquals(13.3 * 17 / 70, proj.toDouble() - actual.toDouble(), 0.6)
+            else assertTrue("hr projection $proj", proj.toDouble() < 9.0)
+        }
+    }
 }

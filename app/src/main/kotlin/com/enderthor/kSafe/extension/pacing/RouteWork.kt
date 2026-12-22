@@ -4,7 +4,7 @@ package com.enderthor.kSafe.extension.pacing
  * Work the rest of the route will take. Climbing is priced by physics (lifting rider + bike); the rest, per metre not
  * descending, by what this rider has needed so far. Keeping them apart matters: one pooled rate prices the climbs ahead
  * at a fast flat start's rate, and mean power × remaining time reads an opening climb as the whole ride. On 35 real
- * rides: ~4 % median error at 10–20 min, against ~+30 % with mean power.
+ * rides: ~5 % median error at 10–20 min, against ~+30 % with mean power.
  */
 class RouteWork {
     private var gainM = 0.0
