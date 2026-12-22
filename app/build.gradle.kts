@@ -22,7 +22,7 @@ android {
         minSdk = 23
         targetSdk = 34
         versionCode = 202612221
-        versionName = "4.1.0"
+        versionName = "2.4.1"
 
         // Calibration log delivery goes through a write-only relay (Cloudflare Worker) that holds
         // the bot token; the APK only carries the relay URL. Empty = LogReporter skips sending.
