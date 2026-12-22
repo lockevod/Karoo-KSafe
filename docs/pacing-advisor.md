@@ -19,7 +19,7 @@ The HR-only estimate also needs **age and sex** (Carbs tab → Rider physiology)
 ## How it works
 It looks at the climbs ahead — the Karoo route climbs, confirmed against the route elevation; on reversed routes KSafe detects climbs itself — and at your measured state: accumulated work, HR/power drift on steady efforts and W′ balance. It also learns your speed per gradient from your rides (stored locally on the Karoo) to time the alerts.
 
-The work left is projected from the terrain: the work you have needed so far on the route per metre climbed (each km ridden counts as 14 m of climbing), applied to what remains. A hard opening climb is therefore not read as the pace of the whole ride.
+The work left is projected from the terrain: the work you have needed so far on the route per metre climbed (each km ridden counts as 14 m of climbing), applied to what remains and kept within 0.8–1.25 of what lifting you and a 10 kg bike takes, so a fast flat start does not inflate the climbs ahead. Without route elevation it uses your mean power over the time left. A hard opening climb is therefore not read as the pace of the whole ride.
 
 Without power, accumulated work is estimated from heart rate (Keytel, HR + age + sex + weight — the same formula as the carb tracker), reading 1 kcal burned as about 1 kJ of work. Being an estimate, it raises Conserva only when the projection is 10 % past the limit; drift, High margin and W′ stay power-only. Once a ride has had about a minute of power, the heart-rate estimate is not used for the rest of it: the two scales differ, and a short dropout would raise a false Conserva.
 

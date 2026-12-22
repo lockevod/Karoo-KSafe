@@ -761,7 +761,7 @@ class PacingManagerTest {
         assertEquals(PacingState.KEEP, m.view.value!!.state)
         m.stop(endOfRide = true)
         val first = Regex("proj_finish_first=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
-        assertEquals(4.1, first, 0.5)
+        assertEquals(4.7, first, 0.5)                          // 300 W at 30 km/h on 7 % is below the physical floor
     }
 
     @Test fun `a detour off the route does not feed the route work rate`() {
@@ -796,6 +796,7 @@ class PacingManagerTest {
         val cue = logRows.single { "phase=ease" in it }
         assertTrue(cue, ",p3_w=284," in cue && ",would_alert=true," in cue && cue.endsWith("shown=false"))
         assertEquals("shadow only", before, alerts.size)
+        assertNull("not recorded as fired", m.arbiter.evaluate(AlertCandidate(AlertSource.PACING, "X#1", 0.5), now, false).suppressedBy)
         ride(m, power = 200, accuracyM = 5.0, seconds = 330, from = 1_530)   // past the top
         assertTrue(logRows.single { "PACE_CLIMB,phase=end" in it }, Regex("after_ease_w=2[0-9]{2}").containsMatchIn(logRows.single { "PACE_CLIMB,phase=end" in it }))
     }
@@ -805,5 +806,24 @@ class PacingManagerTest {
         m.onUserProfile(250, 70.0); m.onNavigation(route()); m.start()
         ride(m, power = 230, accuracyM = 5.0, seconds = 1_900)
         assertTrue(logRows.any { "PACE_CLIMB,phase=end" in it }); assertTrue(logRows.none { "phase=ease" in it })
+    }
+
+    @Test fun `a fast flat start does not price the climb ahead at the flat rate`() {
+        val m = loggingManager(knee = 14.0)                       // unbounded flat rate: ~18 kJ/kg; bounded: ~11
+        m.onUserProfile(250, 70.0); m.onNavigation(route()); m.start()
+        ride(m, power = 220, accuracyM = 5.0, seconds = 1_100)
+        assertEquals(PacingState.KEEP, m.view.value!!.state)
+        m.stop(endOfRide = true)
+        val last = Regex("proj_finish_last=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
+        assertEquals(11.0, last, 1.0)
+    }
+
+    @Test fun `a route loaded after a long ride is projected at once`() {
+        val m = manager(knee = 3.0)
+        m.onUserProfile(250, 70.0)
+        ride(m, power = 300, accuracyM = 5.0, seconds = 900)      // no route: 270 kJ = 3.9 kJ/kg, past the limit
+        m.onNavigation(route())
+        ride(m, power = 300, accuracyM = 5.0, seconds = 60)
+        assertEquals(PacingState.CONSERVE, m.view.value!!.state)
     }
 }

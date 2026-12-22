@@ -529,9 +529,8 @@ class PacingManager(
             if (weightKg > 0 && sampled) {
                 val work = if (hrSrc) hrWork else powerWork
                 // No profile = no terrain to scale by: mean power over the remaining time.
-                fun projTo(endM: Double): Double? =
-                    (if (prof != null) work.kjFor(prof.climbCost(pos, endM)) else meanW * secondsBetween(pos, endM) / 1000.0)
-                        ?.let { kj + it / weightKg }
+                fun projTo(endM: Double): Double = kj + (if (prof != null) work.kjFor(prof.climbCost(pos, endM), weightKg)
+                    else meanW * secondsBetween(pos, endM) / 1000.0) / weightKg
                 projFinish = projTo(p.totalM)
                 projTop = next?.let { projTo(it.endM) }
             }

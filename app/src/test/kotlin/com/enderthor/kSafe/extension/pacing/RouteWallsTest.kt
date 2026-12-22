@@ -64,4 +64,8 @@ class RouteWallsTest {
     @Test fun `a ramp smoothed to 13_5 percent over 100 m is a wall`() {
         assertEquals(1, RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_100.0 to 113.5, 3_000.0 to 113.5)).size)
     }
+
+    @Test fun `a 17 percent kick of 50 m is a wall`() {
+        assertEquals(1, RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_050.0 to 108.5, 3_000.0 to 108.5)).size)
+    }
 }
