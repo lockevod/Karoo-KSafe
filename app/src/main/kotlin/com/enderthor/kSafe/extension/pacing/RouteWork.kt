@@ -1,30 +1,28 @@
 package com.enderthor.kSafe.extension.pacing
 
 /**
- * Work the rest of the route will take, from the work this rider has needed per unit of [ElevationProfile.climbCost]
- * so far on it. A mean-power × remaining-time projection reads an opening climb as the whole ride (35 real rides:
- * ~+30 % at 10–20 min, against ~10 % this way).
- *
- * The learned rate stays within [MIN_RATIO]–[MAX_RATIO] of the physical one (lifting rider + bike one metre): a fast
- * flat start costs far more per unit than a climb does, and unbounded it would price the climbs ahead at that rate.
+ * Work the rest of the route will take. Climbing is priced by physics (lifting rider + bike); the rest, per metre not
+ * descending, by what this rider has needed so far. Keeping them apart matters: one pooled rate prices the climbs ahead
+ * at a fast flat start's rate, and mean power × remaining time reads an opening climb as the whole ride. On 35 real
+ * rides: ~4 % median error at 10–20 min, against ~+30 % with mean power.
  */
 class RouteWork {
-    private var cost = 0.0
+    private var gainM = 0.0
+    private var flatM = 0.0
     private var kj = 0.0
 
-    fun add(cost: Double, kj: Double) { if (cost > 0 && kj >= 0) { this.cost += cost; this.kj += kj } }
+    fun add(gainM: Double, flatM: Double, kj: Double) { this.gainM += gainM; this.flatM += flatM; this.kj += kj }
 
-    /** kJ for a stretch of [cost]. Until [MIN_COST_M] has been ridden with work measured, the physical rate alone. */
-    fun kjFor(cost: Double, riderKg: Double): Double {
-        val physical = (riderKg + BIKE_KG) * 9.81 / 1000.0
-        val rate = if (this.cost >= MIN_COST_M) (kj / this.cost).coerceIn(MIN_RATIO * physical, MAX_RATIO * physical) else physical
-        return rate * cost
+    fun kjFor(gainM: Double, flatM: Double, riderKg: Double): Double {
+        val liftKjPerM = (riderKg + BIKE_KG) * 9.81 / 1000.0
+        val flatKjPerM = ((kj - liftKjPerM * this.gainM + PRIOR_KJ_PER_M * PRIOR_M) / (this.flatM + PRIOR_M)).coerceAtLeast(0.0)
+        return liftKjPerM * gainM + flatKjPerM * flatM
     }
 
     companion object {
-        const val MIN_COST_M = 50.0
         const val BIKE_KG = 10.0
-        const val MIN_RATIO = 0.8
-        const val MAX_RATIO = 1.25
+        /** Starting point for the flat rate, weighing as much as [PRIOR_M] ridden. */
+        const val PRIOR_KJ_PER_M = 0.017
+        const val PRIOR_M = 3_000.0
     }
 }

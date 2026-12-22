@@ -33,9 +33,14 @@ class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleA
         return gain
     }
 
-    /** Effort of a stretch in climbing metres: its gain plus [FLAT_COST] per metre ridden. */
-    fun climbCost(fromM: Double, toM: Double): Double =
-        gainBetween(fromM, toM) + FLAT_COST * (toM.coerceIn(0.0, totalM) - fromM.coerceIn(0.0, totalM)).coerceAtLeast(0.0)
+    /** Metres of a stretch that are not a descent (> [DESCENT_PCT] %). Past the end of the profile counts as flat. */
+    fun pedalledBetween(fromM: Double, toM: Double, stepM: Double = 25.0): Double {
+        if (!fromM.isFinite() || !toM.isFinite() || !(stepM > 0.0)) return 0.0
+        var sum = (toM - maxOf(fromM, totalM)).coerceAtLeast(0.0)
+        var d = fromM.coerceAtLeast(0.0); val to = minOf(toM, totalM)
+        while (d < to) { val n = minOf(d + stepM, to); if (gradeAt((d + n) / 2) > DESCENT_PCT) sum += n - d; d = n }
+        return sum
+    }
 
     fun reversed(): ElevationProfile {
         val n = distM.size; val t = totalM
@@ -43,8 +48,7 @@ class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleA
     }
 
     companion object {
-        /** Rolling + air resistance as an equivalent slope, fitted on 35 real gravel rides. */
-        const val FLAT_COST = 0.014
+        const val DESCENT_PCT = -2.0
 
         fun fromKaroo(encoded: String?): ElevationProfile? {
             if (encoded.isNullOrEmpty()) return null

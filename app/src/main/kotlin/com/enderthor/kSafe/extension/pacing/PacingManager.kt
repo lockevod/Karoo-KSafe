@@ -129,7 +129,7 @@ class PacingManager(
     private var blockKj0 = 0.0; private var blockMov0 = 0.0; private var blockAtMs = 0L
     // In-climb ease-off cue (shadow only): block already evaluated, and the work at that moment
     private var easeBlock: Int? = null; private var easeKj0: Double? = null; private var easeMov0 = 0.0
-    // Work per unit of route effort, one per work source
+    // Work needed on the route so far, one per work source
     private var powerWork = RouteWork(); private var hrWork = RouteWork()
     private var lastTickPosM: Double? = null
     private var lastTickKj = 0.0; private var lastTickPowerS = 0.0; private var lastTickHrKj = 0.0; private var lastTickHrS = 0.0
@@ -529,7 +529,7 @@ class PacingManager(
             if (weightKg > 0 && sampled) {
                 val work = if (hrSrc) hrWork else powerWork
                 // No profile = no terrain to scale by: mean power over the remaining time.
-                fun projTo(endM: Double): Double = kj + (if (prof != null) work.kjFor(prof.climbCost(pos, endM), weightKg)
+                fun projTo(endM: Double): Double = kj + (if (prof != null) work.kjFor(prof.gainBetween(pos, endM), prof.pedalledBetween(pos, endM), weightKg)
                     else meanW * secondsBetween(pos, endM) / 1000.0) / weightKg
                 projFinish = projTo(p.totalM)
                 projTop = next?.let { projTo(it.endM) }
@@ -676,9 +676,9 @@ class PacingManager(
         lastTickKj = kj; lastTickPowerS = pS; lastTickHrKj = hKj; lastTickHrS = hS
         if (prof == null || from == null || pos == null || pos <= from || dMov <= 0) return
         if (abs((pos - from) - dOdo) > maxOf(ROUTE_WORK_SLACK_M, 0.3 * dOdo)) return
-        val cost = prof.climbCost(from, pos)
-        if (dPs >= 0.9 * dMov) powerWork.add(cost, dKj)
-        if (dHs >= 0.9 * dMov) hrWork.add(cost, dHkj)
+        val gain = prof.gainBetween(from, pos); val flat = prof.pedalledBetween(from, pos)
+        if (dPs >= 0.9 * dMov) powerWork.add(gain, flat, dKj)
+        if (dHs >= 0.9 * dMov) hrWork.add(gain, flat, dHkj)
     }
 
     /**

@@ -750,18 +750,18 @@ class PacingManagerTest {
         assertTrue(m.arbiter.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 1.0), now + 1_000, false).fire)
     }
 
-    /** Climb from the start (0–5 km, 7 %), then 17 km flat. */
+    /** Climb from the start (0–5 km, 4 %), then 17 km flat. */
     private fun climbFirstRoute() = route().copy(
-        routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 5_000.0 to 450.0, 22_264.0 to 450.0)))
+        routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 5_000.0 to 300.0, 22_264.0 to 300.0)))
 
     @Test fun `an opening climb is not projected over the flat rest of the route`() {
-        val m = loggingManager(knee = 6.0)                        // mean power × time would read ~12 kJ/kg here
+        val m = loggingManager(knee = 12.0)                       // mean power × time would read ~15 kJ/kg here
         m.onUserProfile(250, 70.0); m.onNavigation(climbFirstRoute()); m.start()
-        ride(m, power = 300, accuracyM = 5.0, seconds = 660)
+        ride(m, power = 400, accuracyM = 5.0, seconds = 660)
         assertEquals(PacingState.KEEP, m.view.value!!.state)
         m.stop(endOfRide = true)
         val first = Regex("proj_finish_first=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
-        assertEquals(4.7, first, 0.5)                          // 300 W at 30 km/h on 7 % is below the physical floor
+        assertEquals(8.2, first, 0.7)
     }
 
     @Test fun `a detour off the route does not feed the route work rate`() {
@@ -769,7 +769,7 @@ class PacingManagerTest {
             now = 0; logRows.clear(); val m = loggingManager(knee = 100.0)
             m.onUserProfile(250, 70.0); m.onNavigation(climbFirstRoute()); m.start()
             if (detour) for (s in 0 until 600) { now += 1000; m.onSpeed(30.0); m.onPower(300); m.onLocation(1.0, 0.0, 5.0); if (s % 30 == 0) m.tick() }
-            ride(m, power = 300, accuracyM = 5.0, seconds = 660); m.stop(endOfRide = true)
+            ride(m, power = 400, accuracyM = 5.0, seconds = 660); m.stop(endOfRide = true)
             return logRows.single { it.startsWith("PACE_END,") }
         }
         fun rest(row: String) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(row)!!.destructured
@@ -809,13 +809,13 @@ class PacingManagerTest {
     }
 
     @Test fun `a fast flat start does not price the climb ahead at the flat rate`() {
-        val m = loggingManager(knee = 14.0)                       // unbounded flat rate: ~18 kJ/kg; bounded: ~11
+        val m = loggingManager(knee = 14.0)                       // one pooled rate would read ~18 kJ/kg
         m.onUserProfile(250, 70.0); m.onNavigation(route()); m.start()
         ride(m, power = 220, accuracyM = 5.0, seconds = 1_100)
         assertEquals(PacingState.KEEP, m.view.value!!.state)
         m.stop(endOfRide = true)
         val last = Regex("proj_finish_last=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
-        assertEquals(11.0, last, 1.0)
+        assertEquals(11.9, last, 1.0)
     }
 
     @Test fun `a route loaded after a long ride is projected at once`() {
@@ -825,5 +825,15 @@ class PacingManagerTest {
         m.onNavigation(route())
         ride(m, power = 300, accuracyM = 5.0, seconds = 60)
         assertEquals(PacingState.CONSERVE, m.view.value!!.state)
+    }
+
+    @Test fun `the route past the end of the elevation profile still counts`() {
+        val m = loggingManager(knee = 100.0)
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 3_000.0 to 100.0)))); m.start()
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1_200)    // 10 km in, 12 km left without elevation
+        m.stop(endOfRide = true)
+        val (proj, actual) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.destructured
+        assertEquals(12.3 * 24 / 70, proj.toDouble() - actual.toDouble(), 0.6)
     }
 }
