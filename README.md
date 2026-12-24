@@ -12,6 +12,17 @@
 > minimum setup and simple versions of the Senders and Fueling sections. The pages below are
 > the in-depth reference.
 
+<table>
+  <tr>
+    <td><img src="docs/images/sos-countdown.png" width="220" alt="SOS countdown with a cancel button over the ride screen"></td>
+    <td><img src="docs/images/fueling.png" width="220" alt="Data page with carbs burned, hydration and carb balance, and one-tap buttons for drinks and food"></td>
+  </tr>
+  <tr>
+    <td align="center">SOS countdown</td>
+    <td align="center">Carbs and hydration</td>
+  </tr>
+</table>
+
 KSafe is a free, open-source safety extension for Karoo 3 (Karoo OS 1.527+). It works on two layers:
 
 - **Reactive** — detects crashes (accelerometer + gyroscope), sudden speed drops, missed check-ins and, optionally with an HR sensor, medical-episode patterns (HR flatline, HR collapse) and wellness alerts (sustained / critical HR, HR–power decoupling). A manual SOS button is always one tap away.

@@ -1,6 +1,10 @@
 {
   "label": "KSafe",
   "packageName": "com.enderthor.kSafe",
+  "screenshotUrls": [
+    "https://raw.githubusercontent.com/lockevod/Karoo-KSafe/main/docs/images/sos-countdown.png",
+    "https://raw.githubusercontent.com/lockevod/Karoo-KSafe/main/docs/images/fueling.png"
+  ],
   "latestApkUrl": "https://github.com/lockevod/Karoo-KSafe/releases/latest/download/ksafe.apk",
   "iconUrl": "https://github.com/lockevod/Karoo-KSafe/releases/latest/download/ksafe.png",
   "latestVersion": "2.5.0",
