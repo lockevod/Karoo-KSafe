@@ -3,9 +3,9 @@
   "packageName": "com.enderthor.kSafe",
   "latestApkUrl": "https://github.com/lockevod/Karoo-KSafe/releases/latest/download/ksafe.apk",
   "iconUrl": "https://github.com/lockevod/Karoo-KSafe/releases/latest/download/ksafe.png",
-  "latestVersion": "2.4.1",
-  "latestVersionCode": 202612221,
+  "latestVersion": "2.5.0",
+  "latestVersionCode": 202612241,
   "developer": "github.com/lockevod",
-  "description": "Karoo safety extension on two layers: REACTIVE (crash detection, SOS, check-in, HR-based medical episode and wellness detection) and PREVENTIVE (carb and hydration tracking that adapts to your effort using the Karoo's HR and power zones, reminding you to fuel before bonking or dehydration impairs your judgment on the bike). With a route loaded, it also gives PACING advice before climbs and warns of steep ramps. Sends emergency alerts via WhatsApp (CallMeBot), Telegram, Pushover or ntfy.",
-  "releaseNotes": "New with a route loaded: pacing advice, steep ramp warning, Reserve field. Fixed: settings lost after power-off. Fewer false crash alerts."
+  "description": "Karoo safety extension on two layers: REACTIVE (crash detection, SOS, check-in, HR-based medical episode and wellness detection) and PREVENTIVE (carb and hydration tracking that adapts to your effort using the Karoo's HR and power zones, reminding you to fuel before bonking or dehydration impairs your judgment on the bike). With a route loaded, it also gives PACING advice before climbs and warns of steep ramps and descents. Sends emergency alerts via WhatsApp (CallMeBot), Telegram, Pushover or ntfy.",
+  "releaseNotes": "With a route: pacing advice, steep ramp and descent warnings, Reserve field. Fixed: settings lost after power-off. Fewer false crash alerts."
 }
