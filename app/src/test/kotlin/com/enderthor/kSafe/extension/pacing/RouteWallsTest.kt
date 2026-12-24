@@ -66,6 +66,14 @@ class RouteWallsTest {
         assertTrue(w[0].startM < w[1].startM)
     }
 
+    // Review: a ramp between two descents must not hide the second one.
+    @Test fun `two descents with a steep ramp between them are two descents`() {
+        val w = RouteWalls.detect(profile(0.0 to 200.0, 3_000.0 to 200.0, 3_100.0 to 180.0, 3_180.0 to 196.0,
+            3_330.0 to 166.0, 6_000.0 to 166.0))
+        assertEquals(listOf(-1, 1, -1), w.map { if (it.maxGradePct < 0) -1 else 1 })
+        assertEquals(3_180.0, w[2].startM, 15.0)
+    }
+
     @Test fun `two ramps 50 m apart are one wall`() {
         val w = RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_150.0 to 125.0, 1_200.0 to 125.0,
             1_350.0 to 150.0, 3_000.0 to 150.0)).single()

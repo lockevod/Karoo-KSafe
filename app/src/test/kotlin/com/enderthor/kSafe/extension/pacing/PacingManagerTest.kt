@@ -547,6 +547,25 @@ class PacingManagerTest {
         assertEquals(-18.0, w.blockGradePct!!, 0.5)
     }
 
+    // Review: over a crest or a gully the second cue waits for the first to leave the screen (12 s), but is never lost.
+    @Test fun `adjacent ramp and descent warn one after the other, both before their start`() {
+        for (kmh in listOf(15.0, 40.0, 70.0)) for (sign in listOf(1, -1)) {
+            alerts.clear()
+            val at = ArrayList<Pair<Long, Double>>()
+            val m = PacingManager(TestScope(), tmp.newFolder(), null, clock = { now }, kneeKjKgOverride = 100.0,
+                alertSink = { at += now to it.blockGradePct!!; assertTrue(it.blockKm!! >= 0.02); true })
+            m.setLiveAlerts(true, null); m.onUserProfile(250, 70.0)
+            m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(
+                listOf(0.0 to 200.0, 5_000.0 to 200.0, 5_100.0 to 200.0 + 20 * sign, 5_250.0 to 200.0 - 10 * sign, 22_264.0 to 200.0 - 10 * sign))))
+            for (s in 0 until (1_500 / (kmh / 3.6)).toInt()) {
+                now += 1000; m.onSpeed(kmh); m.onLocation(0.0, (4_000.0 + s * kmh / 3.6) / 111_320.0, 5.0)
+                if (s % 5 == 0) m.wallCheck()
+            }
+            assertEquals("$kmh km/h", listOf(sign, -sign), at.map { if (it.second > 0) 1 else -1 })
+            assertTrue("$kmh km/h", at[1].first - at[0].first >= 12_000)
+        }
+    }
+
     @Test fun `a reversed route turns the climb into a descent`() {
         val m = manager()
         m.onUserProfile(250, 70.0); m.onNavigation(wallRoute().copy(reversed = true))

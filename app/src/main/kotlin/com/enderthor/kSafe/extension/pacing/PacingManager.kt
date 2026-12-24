@@ -89,6 +89,7 @@ class PacingManager(
     private val wallsWarned = HashSet<String>()
     /** Route identity in wall keys: a wall at the same distance on another route is another wall. */
     private var wallRouteId = ""
+    private var lastWallShownMs: Long? = null
     private var blocksAtMs: Long? = null   // null = recompute on the next tick (never a MIN_VALUE sentinel: now - MIN overflows)
 
     // Sensors
@@ -173,7 +174,7 @@ class PacingManager(
         pacingCandBlock = null; keepCandBlock = null; intensityCandBlock = null; wCandBlock = null; fuelLoggedBlock = null; fuelLoggedReason = null; fuelFiredBlock = null
         odometerM = 0.0; movingS = 0.0; lastSpeedAtMs = null; moving = false; lastPowerAtMs = null
         tickN = 0; lastTickOdoM = 0.0; lastTickMovingS = 0.0; firstProjFinish = null; lastProjFinish = null
-        predBlock = null; inBlock = null; blockWMin = null; wallsWarned.clear()
+        predBlock = null; inBlock = null; blockWMin = null; wallsWarned.clear(); lastWallShownMs = null
         easeBlock = null; easeKj0 = null
         powerWork = RouteWork(); hrWork = RouteWork(); lastTickPosM = null
         lastTickKj = 0.0; lastTickPowerS = 0.0; lastTickHrKj = 0.0; lastTickHrS = 0.0
@@ -458,6 +459,8 @@ class PacingManager(
         val distM = w.startM - pos
         val secs = if (lastSpeedKmh > 1.0) distM / (lastSpeedKmh / 3.6) else Double.POSITIVE_INFINITY
         if (!movingAt(now) || distM > WALL_LEAD_MAX_M || (secs > WALL_LEAD_S && distM > WALL_LEAD_MIN_M)) return
+        // Ramp and descent back to back: the second waits for the first to leave the screen, while there is still time.
+        if (secs > WALL_HOLD_MIN_S && lastWallShownMs?.let { now - it < WALL_SHOWN_MS } == true) return
         val key = wallKey(w)
         wallsWarned += key
         val c = AlertCandidate(AlertSource.WALL, key, abs(w.maxGradePct) / 100.0)
@@ -465,7 +468,7 @@ class PacingManager(
         val v = arbiter.evaluate(c, now, emergencyActive || emergencyProbe())
         val shown = liveAlerts && v.fire && alertSink?.invoke(PacingAlert(AlertSource.WALL, null, c.key, distM / 1000.0,
             w.lengthM / 1000.0, w.maxGradePct, null, null, null, false, avgGradePct = w.avgGradePct)) == true
-        if (shown) arbiter.recordFired(c.source, c.key, c.severity, now)
+        if (shown) { arbiter.recordFired(c.source, c.key, c.severity, now); lastWallShownMs = now }
         calibLogger?.log(Event.PACE_WALL) {
             "phase=warn,wall=${w.key},dist_m=${f(distM, 0)},speed=${f(lastSpeedKmh)},len_m=${f(w.lengthM, 0)},avg=${f(w.avgGradePct)}," +
                 "max=${f(w.maxGradePct)},would_alert=${v.fire},suppressed_by=${v.suppressedBy ?: "none"},shown=$shown,live=$liveAlerts"
@@ -766,6 +769,10 @@ class PacingManager(
         const val WALL_LEAD_S = 30.0
         /** A slow rider (30 s ≈ 70 m at 8 km/h) is still warned this far out. */
         const val WALL_LEAD_MIN_M = 100.0
+        /** How long the alert stays on screen (autoDismissMs in dispatchPacingAlert). */
+        const val WALL_SHOWN_MS = 12_000L
+        /** Less time than this to the wall: warn now, even over the previous one. */
+        const val WALL_HOLD_MIN_S = 15.0
         /** Closer than this the rider is already on it: no warning. */
         const val WALL_TOO_LATE_M = 20.0
         /** A speed glitch must not warn a wall kilometres away. */

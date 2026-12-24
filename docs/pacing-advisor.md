@@ -28,7 +28,7 @@ The ease-off cue is separate and works with or without power: when your mean HR 
 
 The steep-ramp warning is separate too and needs no sensor. KSafe scans the route elevation for ramps of **≥ 13 % over 100 m** or **≥ 16 % over 50 m** (the route elevation is smoother than the road, so a real 20 % ramp can read under 15 %). Ramps less than 100 m apart count as one. It warns once per ramp, about **30 s before it at your current speed**, whether you arrive descending or climbing. When you are slow it warns within the last 100 m instead. It never warns once you are on the ramp, or for a ramp more than 600 m away.
 
-**Steep descents** *(v2.5)* get the same warning with the same limits and the same timing. A long descent is one warning, given before its start; the title carries its steepest 50 m.
+**Steep descents** *(v2.5)* get the same warning with the same limits and the same timing. A long descent is one warning, given before its start (steep stretches more than 100 m apart warn separately); the title carries its steepest 50 m, which may come later. A ramp and a descent back to back warn one after the other. A descent in the first metres of the route is not warned: there is no time.
 
 With calibration logging on, KSafe also evaluates an ease-off cue **inside** a climb (W′ under 60 % and the last 3 min of power would empty it before the top). It is only logged for now, never shown.
 

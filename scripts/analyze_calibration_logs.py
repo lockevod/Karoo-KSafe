@@ -907,7 +907,7 @@ def pacing_summary(paths: list[Path]) -> None:
         if wall:
             listed = [[w.split(":") for w in d.get("walls", "").split(";") if w] for _, d in wall if d.get("phase") == "route"]
             down = lambda g: (_to_float(g) or 0) < 0
-            out.append(f"    PACE_WALL per route load (ramps, descents): {[(sum(not down(w[-1]) for w in r), sum(down(w[-1]) for w in r)) for r in listed]}")
+            out.append(f"    PACE_WALL per route load (ramps, descents; first 24): {[(sum(not down(w[-1]) for w in r), sum(down(w[-1]) for w in r)) for r in listed]}  total n: {[d.get('n') for _, d in wall if d.get('phase') == 'route']}")
             for _, d in wall:
                 if d.get("phase") == "warn":
                     out.append(f"      {'descent' if down(d.get('max')) else 'ramp'} @{d.get('wall')} m: {d.get('dist_m')} m ahead at {d.get('speed')} km/h, "

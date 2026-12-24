@@ -10,7 +10,7 @@ data class Wall(val startM: Double, val endM: Double, val avgGradePct: Double, v
 
 /**
  * Steep-wall detector on the route elevation profile: ≥ [LONG_GRADE_PCT] averaged over [LONG_WINDOW_M], or
- * ≥ [SHORT_GRADE_PCT] over [SHORT_WINDOW_M] (a short kick). Ramps closer than [MERGE_GAP_M] are one wall.
+ * ≥ [SHORT_GRADE_PCT] over [SHORT_WINDOW_M] (a short kick). Ramps closer than [MERGE_GAP_M] are one wall, unless a steep descent lies between them.
  * Limited by the profile's point spacing: a kick shorter than it is averaged out. The Karoo profile is also smoother
  * than the road (field 2026-12-08: a real 20 % ramp reads 14.8 % / 50 m), so the limits sit below what they aim for.
  * Descents use the same limits: over 92 field rides that gives as many warnings as the climbs (3.7 vs 3.2 per 20 km).
@@ -48,7 +48,8 @@ object RouteWalls {
         val out = ArrayList<Wall>()
         var from = spans[0][0]; var to = spans[0][1]
         for (s in spans.drop(1)) {
-            if (s[0] - to <= MERGE_GAP_M) to = maxOf(to, s[1])
+            // A gap that is steep the other way splits them: the second one needs its own warning.
+            if (s[0] <= to || (s[0] - to <= MERGE_GAP_M && grade(p, to, s[0]) > -EDGE_GRADE_PCT)) to = maxOf(to, s[1])
             else { out += wall(p, from, to); from = s[0]; to = s[1] }
         }
         out += wall(p, from, to)
