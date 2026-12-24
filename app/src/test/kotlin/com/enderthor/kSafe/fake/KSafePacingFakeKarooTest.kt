@@ -128,6 +128,12 @@ class KSafePacingFakeKarooTest {
 
         ext.handleSafetyIncident(EmergencyReason.WELLNESS_DECOUPLING, IncidentResponseLevel.WARNING, emptyMap())
         assertNotNull(ext.pacingManager.lastMedicalMs)
+        // The drift warning leaves a steep-ramp warning free; a critical heart rate does not.
+        fun wall() = ext.pacingManager.arbiter.evaluate(
+            AlertCandidate(AlertSource.WALL, "WALL#r#1000", 0.18), android.os.SystemClock.elapsedRealtime(), false).suppressedBy
+        assertNull(wall())
+        ext.handleSafetyIncident(EmergencyReason.WELLNESS_CRITICAL_HR, IncidentResponseLevel.WARNING, emptyMap())
+        assertEquals("gap:MEDICAL", wall())
     }
 
     private val ntfy = SenderConfig(provider = ProviderType.NTFY, apiKey = "ksafe-topic")

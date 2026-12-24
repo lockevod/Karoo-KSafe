@@ -44,6 +44,17 @@ class WPrimeBalance(private val cpW: Int, private val w0: Double) {
         if (ringN == WINDOW_S && ringSum.toDouble() / WINDOW_S > cpW) ftpStale = true
     }
 
+    /** Mean of the last [samples] power samples (~1 Hz); null until there are that many. */
+    fun recentMeanW(samples: Int): Double? {
+        if (samples <= 0 || ringN < samples) return null
+        var sum = 0L
+        for (k in 1..samples) sum += ring[Math.floorMod(ringI - k, WINDOW_S)]
+        return sum.toDouble() / samples
+    }
+
+    /** Constant power that empties W′ exactly after [seconds]. Gate on [trusted] like the rest. */
+    fun emptyingPowerW(seconds: Double): Double = cpW + wJ / seconds
+
     /** W′ % after riding [seconds] at constant [powerW] from now (closed form of the same model).
      *  Meaningless unless [trusted]; consumers must gate on it. */
     fun projectPct(seconds: Double, powerW: Double): Double {

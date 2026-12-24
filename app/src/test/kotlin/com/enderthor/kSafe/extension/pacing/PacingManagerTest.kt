@@ -535,6 +535,43 @@ class PacingManagerTest {
         assertEquals(18.0, w.blockGradePct!!, 0.5)
     }
 
+    @Test fun `a steep descent ahead is warned once, with negative grades`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(route().copy(
+            routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 200.0, 5_000.0 to 200.0, 5_150.0 to 173.0, 22_264.0 to 173.0))))
+        ride(m, power = 200, accuracyM = 5.0, seconds = 700)
+        val w = alerts.single { it.source == AlertSource.WALL }
+        assertEquals(0.25, w.blockKm!!, 0.06)
+        assertEquals(-18.0, w.blockGradePct!!, 0.5)
+    }
+
+    // Review: over a crest or a gully the second cue waits for the first to leave the screen (12 s), but is never lost.
+    @Test fun `adjacent ramp and descent warn one after the other, both before their start`() {
+        for (kmh in listOf(15.0, 40.0, 70.0)) for (sign in listOf(1, -1)) {
+            alerts.clear()
+            val at = ArrayList<Pair<Long, Double>>()
+            val m = PacingManager(TestScope(), tmp.newFolder(), null, clock = { now }, kneeKjKgOverride = 100.0,
+                alertSink = { at += now to it.blockGradePct!!; assertTrue(it.blockKm!! >= 0.02); true })
+            m.setLiveAlerts(true, null); m.onUserProfile(250, 70.0)
+            m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(
+                listOf(0.0 to 200.0, 5_000.0 to 200.0, 5_100.0 to 200.0 + 20 * sign, 5_250.0 to 200.0 - 10 * sign, 22_264.0 to 200.0 - 10 * sign))))
+            for (s in 0 until (1_500 / (kmh / 3.6)).toInt()) {
+                now += 1000; m.onSpeed(kmh); m.onLocation(0.0, (4_000.0 + s * kmh / 3.6) / 111_320.0, 5.0)
+                if (s % 5 == 0) m.wallCheck()
+            }
+            assertEquals("$kmh km/h", listOf(sign, -sign), at.map { if (it.second > 0) 1 else -1 })
+            assertTrue("$kmh km/h", at[1].first - at[0].first >= 12_000)
+        }
+    }
+
+    @Test fun `a reversed route turns the climb into a descent`() {
+        val m = manager()
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute().copy(reversed = true))
+        assertTrue(m.walls.single().maxGradePct < 0)
+    }
+
     @Test fun `a recent carb reminder does not hold back a wall warning`() {
         val m = manager(knee = 100.0)
         m.setLiveAlerts(true, null)
@@ -748,5 +785,105 @@ class PacingManagerTest {
         val m = PacingManager(TestScope(), tmp.root, null, clock = { now }, emergencyProbe = { false })
         now = 1_000; m.tick(); now = 31_000; m.tick()
         assertTrue(m.arbiter.evaluate(AlertCandidate(AlertSource.PACING, "CONSERVE#1", 1.0), now + 1_000, false).fire)
+    }
+
+    /** Climb from the start (0–5 km, 4 %), then 17 km flat. */
+    private fun climbFirstRoute() = route().copy(
+        routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 5_000.0 to 300.0, 22_264.0 to 300.0)))
+
+    @Test fun `an opening climb is not projected over the flat rest of the route`() {
+        val m = loggingManager(knee = 12.0)                       // mean power × time would read ~15 kJ/kg here
+        m.onUserProfile(250, 70.0); m.onNavigation(climbFirstRoute()); m.start()
+        ride(m, power = 400, accuracyM = 5.0, seconds = 660)
+        assertEquals(PacingState.KEEP, m.view.value!!.state)
+        m.stop(endOfRide = true)
+        val first = Regex("proj_finish_first=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
+        assertEquals(8.2, first, 0.7)
+    }
+
+    @Test fun `a detour off the route does not feed the route work rate`() {
+        fun first(detour: Boolean): String {
+            now = 0; logRows.clear(); val m = loggingManager(knee = 100.0)
+            m.onUserProfile(250, 70.0); m.onNavigation(climbFirstRoute()); m.start()
+            if (detour) for (s in 0 until 600) { now += 1000; m.onSpeed(30.0); m.onPower(300); m.onLocation(1.0, 0.0, 5.0); if (s % 30 == 0) m.tick() }
+            ride(m, power = 400, accuracyM = 5.0, seconds = 660); m.stop(endOfRide = true)
+            return logRows.single { it.startsWith("PACE_END,") }
+        }
+        fun rest(row: String) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(row)!!.destructured
+            .let { (p, a) -> p.toDouble() - a.toDouble() }
+        assertEquals(rest(first(false)), rest(first(true)), 0.2)
+    }
+
+    @Test fun `a power dropout does not switch the ride to the heart-rate estimate`() {
+        val m = manager(knee = 100.0)
+        m.onUserProfile(hrProfile()); m.setRider(40, RiderSex.MALE); m.onNavigation(route())
+        ride(m, power = 200, accuracyM = 5.0, seconds = 600)
+        ride(m, power = null, accuracyM = 5.0, seconds = 300, from = 600)
+        val v = m.view.value!!
+        assertFalse(v.hasPower); assertFalse(v.hrSource); assertEquals(PacingState.KEEP, v.state)
+    }
+
+    @Test fun `overcooking a climb logs one ease-off cue and shows nothing`() {
+        val m = loggingManager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0); m.onRoutingPreference("ROAD"); m.onNavigation(route()); m.start()
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1_230)    // onto the 10–15 km climb
+        val before = alerts.size
+        ride(m, power = 300, accuracyM = 5.0, seconds = 300, from = 1_230)
+        val cue = logRows.single { "phase=ease" in it }
+        assertTrue(cue, ",p3_w=284," in cue && ",would_alert=true," in cue && cue.endsWith("shown=false"))
+        assertEquals("shadow only", before, alerts.size)
+        assertNull("not recorded as fired", m.arbiter.evaluate(AlertCandidate(AlertSource.PACING, "X#1", 0.5), now, false).suppressedBy)
+        ride(m, power = 200, accuracyM = 5.0, seconds = 330, from = 1_530)   // past the top
+        assertTrue(logRows.single { "PACE_CLIMB,phase=end" in it }, Regex("after_ease_w=2[0-9]{2}").containsMatchIn(logRows.single { "PACE_CLIMB,phase=end" in it }))
+    }
+
+    @Test fun `a climb ridden under threshold logs no ease-off cue`() {
+        val m = loggingManager(knee = 100.0)
+        m.onUserProfile(250, 70.0); m.onNavigation(route()); m.start()
+        ride(m, power = 230, accuracyM = 5.0, seconds = 1_900)
+        assertTrue(logRows.any { "PACE_CLIMB,phase=end" in it }); assertTrue(logRows.none { "phase=ease" in it })
+    }
+
+    @Test fun `a fast flat start does not price the climb ahead at the flat rate`() {
+        val m = loggingManager(knee = 14.0)                       // one pooled rate would read ~18 kJ/kg
+        m.onUserProfile(250, 70.0); m.onNavigation(route()); m.start()
+        ride(m, power = 220, accuracyM = 5.0, seconds = 1_100)
+        assertEquals(PacingState.KEEP, m.view.value!!.state)
+        m.stop(endOfRide = true)
+        val last = Regex("proj_finish_last=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.groupValues[1].toDouble()
+        assertEquals(11.9, last, 1.0)
+    }
+
+    @Test fun `a route loaded after a long ride is projected at once`() {
+        val m = manager(knee = 3.0)
+        m.onUserProfile(250, 70.0)
+        ride(m, power = 300, accuracyM = 5.0, seconds = 900)      // no route: 270 kJ = 3.9 kJ/kg, past the limit
+        m.onNavigation(route())
+        ride(m, power = 300, accuracyM = 5.0, seconds = 60)
+        assertEquals(PacingState.CONSERVE, m.view.value!!.state)
+    }
+
+    @Test fun `the route past the end of the elevation profile still counts`() {
+        val m = loggingManager(knee = 100.0)
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 100.0, 3_000.0 to 100.0)))); m.start()
+        ride(m, power = 200, accuracyM = 5.0, seconds = 1_200)    // 10 km in, 12 km left without elevation
+        m.stop(endOfRide = true)
+        val (proj, actual) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.destructured
+        assertEquals(12.3 * 24 / 70, proj.toDouble() - actual.toDouble(), 0.6)
+    }
+
+    @Test fun `work done on an opening descent does not raise the flat rate, with power or heart rate`() {
+        for (power in listOf(200, null)) {
+            now = 0; logRows.clear(); val m = loggingManager(knee = 100.0)
+            m.onUserProfile(hrProfile()); m.setRider(40, RiderSex.MALE)
+            m.onNavigation(route().copy(routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 600.0, 9_000.0 to 150.0, 22_264.0 to 150.0)))); m.start()
+            ride(m, power = power, accuracyM = 5.0, seconds = 900)    // 7.5 km, all downhill at 5 %
+            m.stop(endOfRide = true)
+            val (proj, actual) = Regex("proj_finish_last=([0-9.]+),actual_kjkg=([0-9.]+)").find(logRows.single { it.startsWith("PACE_END,") })!!.destructured
+            if (power != null) assertEquals(13.3 * 17 / 70, proj.toDouble() - actual.toDouble(), 0.6)
+            else assertTrue("hr projection $proj", proj.toDouble() < 9.0)
+        }
     }
 }

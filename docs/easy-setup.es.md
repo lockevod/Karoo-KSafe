@@ -127,8 +127,8 @@ pantalla de SOS, check-in, recordatorios de nutrición — sigue funcionando igu
 ### ⚙️ Ajustes (Settings) — mantenimiento (déjalo casi todo como está)
 
 - El **idioma** sigue al de tu Karoo automáticamente (inglés o español) — no hay selector.
-- **Consejos de ritmo (beta)** — opcional, desactivado por defecto (sección encima de
-  FIT export). Con una ruta cargada, avisos cortos antes de las subidas
+- **Consejos de ritmo (beta)** — activado por defecto; se desactiva en la sección encima de
+  FIT export. Con una ruta cargada, avisos cortos antes de las subidas
   ("Conserva" con potenciómetro o banda de pulso, "Suelta antes del puerto" con zonas de
   pulso, "Margen alto" con potenciómetro…) y un campo **Reserva**. Solo orientativo. Ver
   [pacing-advisor.md](pacing-advisor.md).

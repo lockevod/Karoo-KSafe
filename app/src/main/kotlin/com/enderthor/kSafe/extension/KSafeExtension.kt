@@ -2873,7 +2873,9 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
     internal fun handleSafetyIncident(reason: EmergencyReason, level: com.enderthor.kSafe.data.IncidentResponseLevel, tokens: Map<String, String>) {
         val riderVisible = level != com.enderthor.kSafe.data.IncidentResponseLevel.SILENT && !emergencyActive()
         emergencyManager.handleIncident(reason, level, activeConfig, tokens)
-        if (riderVisible) reportPacingExternal(com.enderthor.kSafe.extension.pacing.AlertSource.MEDICAL)
+        if (riderVisible) reportPacingExternal(
+            if (reason == EmergencyReason.WELLNESS_DECOUPLING) com.enderthor.kSafe.extension.pacing.AlertSource.WELLNESS
+            else com.enderthor.kSafe.extension.pacing.AlertSource.MEDICAL)
     }
 
     /** Tells the pacing arbiter another KSafe alert just fired. Called after that alert's own

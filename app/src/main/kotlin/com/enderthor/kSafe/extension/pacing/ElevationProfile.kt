@@ -33,12 +33,26 @@ class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleA
         return gain
     }
 
+    /** Metres of a stretch that are not a descent (> [DESCENT_PCT] %). Past the end of the profile counts as flat. */
+    fun pedalledBetween(fromM: Double, toM: Double, stepM: Double = 25.0): Double {
+        if (!fromM.isFinite() || !toM.isFinite() || !(stepM > 0.0)) return 0.0
+        var sum = (toM - maxOf(fromM, totalM)).coerceAtLeast(0.0)
+        var d = fromM.coerceAtLeast(0.0); val to = minOf(toM, totalM)
+        while (d < to) { val n = minOf(d + stepM, to); if (gradeAt((d + n) / 2) > DESCENT_PCT) sum += n - d; d = n }
+        return sum
+    }
+
     fun reversed(): ElevationProfile {
         val n = distM.size; val t = totalM
         return ElevationProfile(DoubleArray(n) { t - distM[n - 1 - it] }, DoubleArray(n) { eleM[n - 1 - it] })
     }
 
+    /** Upside down: descents become climbs at the same distances. */
+    fun flipped() = ElevationProfile(distM, DoubleArray(eleM.size) { -eleM[it] })
+
     companion object {
+        const val DESCENT_PCT = -2.0
+
         fun fromKaroo(encoded: String?): ElevationProfile? {
             if (encoded.isNullOrEmpty()) return null
             val pts = Polyline.decode(encoded, precision = 1)

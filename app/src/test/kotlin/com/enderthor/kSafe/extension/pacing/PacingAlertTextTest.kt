@@ -51,6 +51,14 @@ class PacingAlertTextTest {
         assertEquals("Suelta el ritmo", PacingAlertText.render(intensity.copy(blockKm = null), true).detail)
     }
 
+    @Test fun `a steep descent says so, without minus signs`() {
+        val d = PacingAlert(AlertSource.WALL, null, "WALL#r#13730", 0.25, 1.64, -24.0, null, null, null, false, avgGradePct = -16.0)
+        val es = PacingAlertText.render(d, true); val en = PacingAlertText.render(d, false)
+        assertEquals("Bajada 24 % en 250 m", es.title); assertEquals("1640 m, media 16 %", es.detail)
+        assertEquals("24% descent in 250 m", en.title); assertEquals("1640 m, avg 16%", en.detail)
+        assertEquals("Rampa 24 % en 250 m", PacingAlertText.render(d.copy(blockGradePct = 24.0, avgGradePct = 16.0), true).title)
+    }
+
     @Test fun `every detail fits the 34 chars the device shows`() {
         val alerts = listOf(
             conserve, conserve.copy(blockKm = 123.4, ceilingW = 1260), conserve.copy(ceilingW = null, blockKm = 99.9, blockLenKm = 25.3, blockGradePct = 12.4),
