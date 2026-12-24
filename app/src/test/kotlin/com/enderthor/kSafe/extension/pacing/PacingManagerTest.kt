@@ -535,6 +535,24 @@ class PacingManagerTest {
         assertEquals(18.0, w.blockGradePct!!, 0.5)
     }
 
+    @Test fun `a steep descent ahead is warned once, with negative grades`() {
+        val m = manager(knee = 100.0)
+        m.setLiveAlerts(true, null)
+        m.onUserProfile(250, 70.0)
+        m.onNavigation(route().copy(
+            routeElevationPolyline = TestPolyline.elev(listOf(0.0 to 200.0, 5_000.0 to 200.0, 5_150.0 to 173.0, 22_264.0 to 173.0))))
+        ride(m, power = 200, accuracyM = 5.0, seconds = 700)
+        val w = alerts.single { it.source == AlertSource.WALL }
+        assertEquals(0.25, w.blockKm!!, 0.06)
+        assertEquals(-18.0, w.blockGradePct!!, 0.5)
+    }
+
+    @Test fun `a reversed route turns the climb into a descent`() {
+        val m = manager()
+        m.onUserProfile(250, 70.0); m.onNavigation(wallRoute().copy(reversed = true))
+        assertTrue(m.walls.single().maxGradePct < 0)
+    }
+
     @Test fun `a recent carb reminder does not hold back a wall warning`() {
         val m = manager(knee = 100.0)
         m.setLiveAlerts(true, null)

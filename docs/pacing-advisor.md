@@ -13,6 +13,7 @@ Every alert needs a **route loaded** on the Karoo. Without a trusted GPS fix, or
 | **Recover before the climb** (Recupera antes de subir) | A power meter + FTP in your Karoo rider profile |
 | **Good moment to eat** (Buen momento para comer) | Carb tracking on (no power needed) |
 | **Steep ramp ahead** (Rampa X % en Y m) | Only the route (no sensor needed) |
+| **Steep descent ahead** (Bajada X % en Y m) | Only the route (no sensor needed) |
 
 The HR-only estimate also needs **age and sex** (Carbs tab → Rider physiology) and your **weight** in the Karoo rider profile, and HR for at least 90 % of the moving time. With a power meter sending, the work always comes from power, never from HR.
 
@@ -27,6 +28,8 @@ The ease-off cue is separate and works with or without power: when your mean HR 
 
 The steep-ramp warning is separate too and needs no sensor. KSafe scans the route elevation for ramps of **≥ 13 % over 100 m** or **≥ 16 % over 50 m** (the route elevation is smoother than the road, so a real 20 % ramp can read under 15 %). Ramps less than 100 m apart count as one. It warns once per ramp, about **30 s before it at your current speed**, whether you arrive descending or climbing. When you are slow it warns within the last 100 m instead. It never warns once you are on the ramp, or for a ramp more than 600 m away.
 
+**Steep descents** *(v2.5)* get the same warning with the same limits and the same timing. A long descent is one warning, given before its start; the title carries its steepest 50 m.
+
 With calibration logging on, KSafe also evaluates an ease-off cue **inside** a climb (W′ under 60 % and the last 3 min of power would empty it before the top). It is only logged for now, never shown.
 
 ## Alerts
@@ -39,13 +42,14 @@ With calibration logging on, KSafe also evaluates an ease-off cue **inside** a c
 | **Good moment to eat** (Buen momento para comer) | Fuel hint before a climb (when carb tracking is on) |
 | **Pace OK** (Ritmo correcto) | You are leaving conserve |
 | **Steep ramp ahead** (amber: "Rampa 19 % en 250 m" / "19% ramp in 250 m") | A steep ramp is about 30 s ahead: its steepest 50 m, and below its length and average grade |
+| **Steep descent ahead** (amber: "Bajada 19 % en 250 m" / "19% descent in 250 m") | The same for a steep descent |
 
 Alerts are rare:
 - Pacing and W′ alerts keep at least 3 min from any other KSafe alert.
 - At most one pacing alert at a time, and at most one per 10 min (a harder later climb may come after 3 min; so may that climb's Conserva / High margin after an ease-off cue).
 - No double "eat": the fuel hint is skipped when the carb tracker reminded you in the last 15 min or a timed carb reminder is due within 15 min. Once shown, the hint counts as the carb deficit reminder: that reminder's interval restarts from the hint, so the next carb reminder comes at most one interval (your setting, longer only if you ignored several reminders) after it.
 - Once per climb.
-- The steep-ramp warning is the exception, because it is about the terrain right ahead. Only an SOS or a recent medical alert holds it back (a heart-rate drift warning does not), and it holds other alerts back for just 20 s.
+- The steep ramp / descent warning is the exception, because it is about the terrain right ahead. Only an SOS or a recent medical alert holds it back (a heart-rate drift warning does not), and it holds other alerts back for just 20 s.
 - Never while stopped or off-route, never during an SOS, countdown or SOS retry, nor within 3 min after it.
 
 Advice is withheld when data is missing or stale.
@@ -56,7 +60,9 @@ Advice is withheld when data is missing or stale.
 ## Limits
 Beta: thresholds are initial values and will be calibrated from calibration logs. Guidance only, not coaching.
 
-Steep ramps are only as good as the route's elevation data. A kick shorter than the spacing of its elevation points can be averaged out and missed. A ramp averaging over 40 % is treated as a data error (bridge, tunnel) and ignored.
+No descent warning does not mean an easy descent: KSafe knows the grade, not the surface or the bends.
+
+Steep ramps and descents are only as good as the route's elevation data. A kick shorter than the spacing of its elevation points can be averaged out and missed. A ramp averaging over 40 % is treated as a data error (bridge, tunnel) and ignored.
 
 ## Privacy
 Everything runs on the Karoo. With calibration logging on, the advisor also runs in shadow and writes `PACE_*` rows, which travel with the anonymous calibration log — see [calibration-logging.md](calibration-logging.md).

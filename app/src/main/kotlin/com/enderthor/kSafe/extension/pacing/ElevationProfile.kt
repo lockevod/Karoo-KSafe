@@ -47,6 +47,9 @@ class ElevationProfile(private val distM: DoubleArray, private val eleM: DoubleA
         return ElevationProfile(DoubleArray(n) { t - distM[n - 1 - it] }, DoubleArray(n) { eleM[n - 1 - it] })
     }
 
+    /** Upside down: descents become climbs at the same distances. */
+    fun flipped() = ElevationProfile(distM, DoubleArray(eleM.size) { -eleM[it] })
+
     companion object {
         const val DESCENT_PCT = -2.0
 

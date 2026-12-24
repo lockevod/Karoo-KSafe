@@ -44,8 +44,26 @@ class RouteWallsTest {
         assertTrue(RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_060.0 to 109.0, 3_000.0 to 109.0)).isEmpty())
     }
 
-    @Test fun `a steep descent is not a wall`() {
-        assertTrue(RouteWalls.detect(profile(0.0 to 200.0, 1_000.0 to 200.0, 1_200.0 to 160.0, 3_000.0 to 160.0)).isEmpty())
+    @Test fun `a steep descent is a wall with negative grades`() {
+        val w = RouteWalls.detect(profile(0.0 to 200.0, 1_000.0 to 200.0, 1_200.0 to 160.0, 3_000.0 to 160.0)).single()
+        assertEquals(1_000.0, w.startM, 15.0)
+        assertEquals(1_200.0, w.endM, 15.0)
+        assertEquals(-20.0, w.avgGradePct, 1.0)
+        assertEquals(-20.0, w.maxGradePct, 0.5)
+    }
+
+    @Test fun `a long 12 percent descent is not a wall`() {
+        assertTrue(RouteWalls.detect(profile(0.0 to 200.0, 1_000.0 to 200.0, 1_500.0 to 140.0, 3_000.0 to 140.0)).isEmpty())
+    }
+
+    @Test fun `a drop in the data is not a descent`() {
+        assertTrue(RouteWalls.detect(profile(0.0 to 200.0, 1_000.0 to 200.0, 1_060.0 to 140.0, 3_000.0 to 140.0)).isEmpty())
+    }
+
+    @Test fun `climb and descent over a crest are two walls in riding order`() {
+        val w = RouteWalls.detect(profile(0.0 to 100.0, 1_000.0 to 100.0, 1_200.0 to 140.0, 1_400.0 to 100.0, 3_000.0 to 100.0))
+        assertEquals(listOf(true, false), w.map { it.maxGradePct > 0 })
+        assertTrue(w[0].startM < w[1].startM)
     }
 
     @Test fun `two ramps 50 m apart are one wall`() {

@@ -2,6 +2,7 @@ package com.enderthor.kSafe.extension.pacing
 
 import com.enderthor.kSafe.extension.util.renderAlertText
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -22,16 +23,17 @@ object PacingAlertText {
         val climb = km?.let { if (es) "Puerto en $it km" else "Climb in $it km" }
         val (title, detail) = when {
             a.source == AlertSource.WALL -> {
-                val g = a.blockGradePct?.roundToInt()
+                val down = (a.blockGradePct ?: 0.0) < 0
+                val g = a.blockGradePct?.let { abs(it).roundToInt() }
                 val inM = a.blockKm?.let { (it * 100).roundToInt() * 10 }   // nearest 10 m
                 val title = when {
                     g == null -> if (es) "Rampa dura delante" else "Steep ramp ahead"
-                    inM == null -> if (es) "Rampa $g % delante" else "$g% ramp ahead"
-                    else -> if (es) "Rampa $g % en $inM m" else "$g% ramp in $inM m"
+                    inM == null -> if (es) "${if (down) "Bajada" else "Rampa"} $g % delante" else "$g% ${if (down) "descent" else "ramp"} ahead"
+                    else -> if (es) "${if (down) "Bajada" else "Rampa"} $g % en $inM m" else "$g% ${if (down) "descent" else "ramp"} in $inM m"
                 }
                 val len = a.blockLenKm?.let { "${(it * 1000).roundToInt()} m" }
-                val avg = a.avgGradePct?.roundToInt()?.let { if (es) "media $it %" else "avg $it%" }
-                title to (listOfNotNull(len, avg).joinToString(", ").ifEmpty { if (es) "Mete desarrollo" else "Shift down" })
+                val avg = a.avgGradePct?.let { abs(it).roundToInt() }?.let { if (es) "media $it %" else "avg $it%" }
+                title to (listOfNotNull(len, avg).joinToString(", ").ifEmpty { if (down) (if (es) "Frena antes" else "Brake early") else if (es) "Mete desarrollo" else "Shift down" })
             }
             a.source == AlertSource.FUEL_HINT -> {
                 val g = a.grams

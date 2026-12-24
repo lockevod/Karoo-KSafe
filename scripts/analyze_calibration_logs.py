@@ -50,6 +50,7 @@ Event catalogue understood by this script:
   Pacing advisor (shadow/live; analysed by pacing_summary):
     PACE_ROUTE (src, karoo_n, karoo_ok, own_n, sig_n, blocks_n), PACE_POS
     (pos_m, trusted, reason), PACE_ADV (state, would_alert, suppressed_by, live),
+    PACE_WALL (phase=route|warn; negative avg/max = descent),
     PACE_FUEL (reason incl. carb_reminder_due; overlap=carb_after_hint rows), PACE_CLIMB (phase=start|end|ease, pred_s_first, actual_s, p3_w, after_ease_w),
     PACE_END (kjkg_at_drift5, moving_s, power_cov), PACE_START (reason=fresh|resume|restart),
     PACE_STOP (reason, mid-ride stop), PACE_RESET (reason=weight|ftp|kind)
@@ -902,6 +903,15 @@ def pacing_summary(paths: list[Path]) -> None:
             cue_blocks = {k.split("#", 1)[1] for k in wa_keys if k.startswith("INTENSITY#")}
             follow = {k.split("#", 1)[1] for k in wa_keys if k.startswith(("CONSERVE#", "HIGH_MARGIN#"))} & cue_blocks
             out.append(f"    ease-off cue blocks: {len(cue_blocks)}  then own-block CONSERVE/HIGH_MARGIN: {len(follow)}")
+        wall = by["PACE_WALL"]
+        if wall:
+            listed = [[w.split(":") for w in d.get("walls", "").split(";") if w] for _, d in wall if d.get("phase") == "route"]
+            down = lambda g: (_to_float(g) or 0) < 0
+            out.append(f"    PACE_WALL per route load (ramps, descents): {[(sum(not down(w[-1]) for w in r), sum(down(w[-1]) for w in r)) for r in listed]}")
+            for _, d in wall:
+                if d.get("phase") == "warn":
+                    out.append(f"      {'descent' if down(d.get('max')) else 'ramp'} @{d.get('wall')} m: {d.get('dist_m')} m ahead at {d.get('speed')} km/h, "
+                               f"len {d.get('len_m')} avg {d.get('avg')} max {d.get('max')}  shown={d.get('shown')} suppressed_by={d.get('suppressed_by')}")
         fuel = by["PACE_FUEL"]
         if fuel:
             out.append(f"    PACE_FUEL reasons: {dict(Counter(d.get('reason', '?') for _, d in fuel if d.get('block') != 'na'))}")

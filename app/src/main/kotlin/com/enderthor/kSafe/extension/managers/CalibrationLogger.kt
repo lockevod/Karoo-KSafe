@@ -308,7 +308,7 @@ class CalibrationLogger(
         PACE_START("PACE_START"),
         /** Pacing: stopped mid-ride (master / logging off, service destroyed); ride state kept, no PACE_END. */
         PACE_STOP("PACE_STOP"),
-        /** Pacing: steep walls found on route load (phase=route) and each lookahead warning (phase=warn). */
+        /** Pacing: steep ramps and descents (negative grades) found on route load (phase=route) and each lookahead warning (phase=warn). */
         PACE_WALL("PACE_WALL"),
         /** Ride-end Last-ride record: final totals + whether the ride can be calibrated
          *  (`blocker=` none / NO_RIDE_TIME / TOO_SHORT / LOW_COVERAGE). The last HYD_PERIODIC

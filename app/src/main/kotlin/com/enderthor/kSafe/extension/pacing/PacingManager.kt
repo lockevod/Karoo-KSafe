@@ -33,7 +33,7 @@ data class PacingView(val state: PacingState, val recoverW: Boolean, val wPct: D
 data class PacingAlert(
     val source: AlertSource, val state: PacingState?, val key: String, val blockKm: Double?, val blockLenKm: Double?,
     val blockGradePct: Double?, val ceilingW: Int?, val wPct: Double?, val grams: Int?, val withLogs: Boolean,
-    /** WALL only: the ramp's average grade ([blockGradePct] carries its steepest 50 m). */
+    /** WALL only: average grade ([blockGradePct] carries its steepest 50 m). Both negative on a descent. */
     val avgGradePct: Double? = null,
 )
 
@@ -263,7 +263,7 @@ class PacingManager(
             walls = profile?.let { RouteWalls.detect(it) } ?: emptyList()
             wallRouteId = "${state.routePolyline.hashCode()}${if (state.reversed) "r" else ""}"
             calibLogger?.log(Event.PACE_WALL) {
-                "phase=route,n=${walls.size},walls=" + walls.take(12).joinToString(";") { w ->
+                "phase=route,n=${walls.size},walls=" + walls.take(24).joinToString(";") { w ->
                     "${w.key}:${f(w.lengthM, 0)}:${f(w.avgGradePct)}:${f(w.maxGradePct)}" }
             }
             // The raw Karoo profile (polyline precision 1: lat = distance m, lng = elevation m, NOT reversed), once per
@@ -460,7 +460,7 @@ class PacingManager(
         if (!movingAt(now) || distM > WALL_LEAD_MAX_M || (secs > WALL_LEAD_S && distM > WALL_LEAD_MIN_M)) return
         val key = wallKey(w)
         wallsWarned += key
-        val c = AlertCandidate(AlertSource.WALL, key, w.maxGradePct / 100.0)
+        val c = AlertCandidate(AlertSource.WALL, key, abs(w.maxGradePct) / 100.0)
         evaluatedCandidateKeys += c.key
         val v = arbiter.evaluate(c, now, emergencyActive || emergencyProbe())
         val shown = liveAlerts && v.fire && alertSink?.invoke(PacingAlert(AlertSource.WALL, null, c.key, distM / 1000.0,
