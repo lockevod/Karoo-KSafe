@@ -357,6 +357,8 @@ class PacingManagerTest {
         assertEquals(before * 70.0 / 80.0, m.fatigue!!.kjPerKg, 1e-9)
         assertEquals(movingBefore, m.fatigue!!.movingSeconds, 0.0)
         assertTrue(logRows.any { it.startsWith("PACE_RESET,") && "reason=weight" in it })
+        // The consent text promises "never your weight": neither the value nor kj, which with kjkg gives it away.
+        assertTrue(logRows.none { Regex("[,=](weight=|kj=|80\\.0)").containsMatchIn(it) })
     }
 
     @Test fun `an FTP edit keeps work and moving time`() {

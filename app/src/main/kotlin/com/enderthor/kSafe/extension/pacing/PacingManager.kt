@@ -384,8 +384,8 @@ class PacingManager(
     }
 
     private fun logReset(reason: String, wReset: Boolean) = calibLogger?.log(Event.PACE_RESET) {
-        "reason=$reason,ftp=$ftp,weight=${f(weightKg)},kind=$kind,w_reset=$wReset," +
-            "kj=${f(fatigue?.kj, 0)},moving_s=${f(fatigue?.movingSeconds, 0)}"
+        // Never the weight, nor kj: divided by the logged kjkg it gives the weight away.
+        "reason=$reason,ftp=$ftp,kind=$kind,w_reset=$wReset,moving_s=${f(fatigue?.movingSeconds, 0)}"
     }
 
     fun onCarbStatus(s: CarbStatus?) { carbStatus = s }
