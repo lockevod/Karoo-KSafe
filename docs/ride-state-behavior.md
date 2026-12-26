@@ -23,7 +23,8 @@ without having to dig through the source.
 | **Speed / Cadence / Grade / RideProfile streams** | Subscribed (needed by crash detection if monitor-outside-ride is on) | Subscribed | Subscribed |
 | **Check-in timer** | Stopped | Active, counting down | **Frozen — elapsed preserved, resumes from where it left off** (does NOT reset; any active warning/countdown cancelled) |
 | **SOS button + emergency flow** | Available | Available | Available |
-| **GPS location sampler** | Once every 2 min | Once every 2 min | Once every 2 min |
+| **GPS location sampler** | One fix every 30 s, not subscribed in between | Same | Same |
+| **Pacing streams** (route; GPS position only while a route is loaded) | Not subscribed | Subscribed if pacing or calibration logging is on | Stay subscribed |
 
 ## Why each state behaves this way
 

@@ -6,8 +6,10 @@ import io.hammerhead.karooext.KarooSystemService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.sample
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import timber.log.Timber
@@ -18,8 +20,8 @@ data class GpsFix(val lat: Double, val lng: Double, val sampleTimeMs: Long)
 /**
  * Tracks the device's GPS position.
  *
- * The persistent collector started by [start] uses `.sample(LOCATION_SAMPLE_MS)` to cap
- * the coroutine wake-rate at one per 2 minutes (vs. ~3600/h before).
+ * The background sampler started by [start] subscribes every [LOCATION_SAMPLE_MS] just long
+ * enough to take a live fix, so no GPS subscription stays open between samples.
  *
  * The accuracy contract for emergency dispatch is owned by [getFreshLocationLink], not
  * by the cached value:
@@ -27,10 +29,10 @@ data class GpsFix(val lat: Double, val lng: Double, val sampleTimeMs: Long)
  *    thundering-herd of emergency messages fired within seconds of each other (rare).
  *  - Otherwise OPEN A FRESH ONE-SHOT CONSUMER and grab the next SDK emission. Cost
  *    ~1-5 s for the fresh fix, but the message contains the rider's actual current
- *    location, not a 2-min-old sample.
+ *    location, not an older sample.
  *
- * Net effect: ~99 % wake-rate reduction in steady-state operation, with emergency-time
- * accuracy unchanged — every alert still gets a near-real-time GPS fix.
+ * Net effect: ~240 GPS events/h instead of ~3600. An alert gets a near-real-time fix when
+ * GPS answers within its timeout, and otherwise the last background sample.
  */
 class LocationManager(
     private val karooSystem: KarooSystemService,
@@ -54,7 +56,6 @@ class LocationManager(
     /** The most recent stored GPS fix as a single atomic snapshot, or null if none yet. */
     fun currentFix(): GpsFix? = lastFix
 
-    @OptIn(kotlinx.coroutines.FlowPreview::class)
     @Synchronized
     fun start() {
         // Defensive cancel of any prior job — Karoo system reconnects can re-fire
@@ -78,38 +79,31 @@ class LocationManager(
             // RETAINED DELIBERATELY, even though streamLocation() now retries internally.
             // retryKarooStream sits INSIDE the wrapper and only ever sees upstream
             // terminations (KarooStreamEnded); it is transparent to anything thrown
-            // downstream of it — and `.sample(...)` plus the collect body below run
-            // downstream. Without this loop a future exception in that processing would kill
+            // downstream of it. Without this catch such an exception would kill
             // locationJob permanently. There is no double retry: SDK terminations are
             // absorbed inside the wrapper and never reach here.
             while (true) {
+                delay(LOCATION_SAMPLE_MS)
                 try {
-                    // `.sample(LOCATION_SAMPLE_MS)` caps the downstream wake-rate at
-                    // one per interval regardless of how fast the upstream GPS stream
-                    // emits (~1 Hz). With sample() the coroutine wakes ~30 times per
-                    // hour instead of 3600 — same end state, ~99 % fewer resumptions.
+                    // Two events, then unsubscribe. Throttling an open stream does not save this
+                    // cost: every event still arrives as a Binder call plus a JSON decode, ~1/s
+                    // around the clock, before any operator can drop it.
+                    // Two because the first may be the Karoo replaying an old position; the second
+                    // is live. With GPS lost it waits here, so a replay is not re-stamped as fresh
+                    // every interval. No timeout on purpose: giving up would miss fixes the SOS
+                    // falls back on, and a silent subscription costs no events.
                     karooSystem.streamLocation()
-                        .sample(LOCATION_SAMPLE_MS)
+                        // H8 — skip non-finite and Null-Island (0,0) coordinates from the SDK.
+                        .filter { it.lat.isFinite() && it.lng.isFinite() && !(it.lat == 0.0 && it.lng == 0.0) }
+                        .take(2)
                         .collect { event ->
-                            // H8 — drop non-finite coordinates from the SDK.
-                            if (!event.lat.isFinite() || !event.lng.isFinite() || (event.lat == 0.0 && event.lng == 0.0)) {
-                                Timber.w("Location sample dropped — non-finite or Null-Island (0,0) coords (lat=${event.lat}, lng=${event.lng})")
-                                return@collect
-                            }
                             lastFix = GpsFix(event.lat, event.lng, System.currentTimeMillis())
                             if (BuildConfig.DEBUG) Timber.d("Location sampled: ${event.lat}, ${event.lng}")
                         }
-                    // Unreachable since streamLocation() gained its own retry: the operator
-                    // converts a clean upstream completion into a resubscription, so collect()
-                    // no longer returns normally. Kept as a belt-and-braces guard — if that
-                    // ever changes, falling through here silently would kill locationJob.
-                    Timber.w("Location stream returned cleanly — unexpected, re-subscribing in 5 s")
-                    kotlinx.coroutines.delay(5_000L)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Timber.e(e, "Location collector threw — re-subscribing in 5 s")
-                    kotlinx.coroutines.delay(5_000L)
+                    Timber.e(e, "Location sample threw — trying again at the next sample")
                 }
             }
         }
@@ -134,14 +128,14 @@ class LocationManager(
      * the raw [GpsFix] for callers that need the coordinates (not a Maps link) —
      * specifically the webhook geo-fence distance check.
      *
-     * **Why webhooks need this.** The persistent collector started by [start] applies
-     * `.sample(LOCATION_SAMPLE_MS = 2 min)` so [currentFix] can be up to two minutes
-     * stale. A rider who has just arrived at the webhook target spot would tap the
+     * **Why webhooks need this.** The background sampler started by [start] takes a fix
+     * every [LOCATION_SAMPLE_MS], so [currentFix] can be that stale (2 min in the
+     * builds this was written for). A rider who has just arrived at the webhook target spot would tap the
      * field, the geo-fence would compute distance against the position two minutes
      * earlier (~200-400 m back along the route), and the request would be blocked
      * — even though the rider IS at the target. The blocked-then-eventually-works
      * pattern observed in v1.2 and earlier 2.0 builds matched exactly this: 2-3 taps
-     * spaced out until the next `.sample()` window let a fresh emission through.
+     * spaced out until the next background sample let a fresh fix through.
      *
      * **Cost.** Webhook taps are rider-initiated and infrequent (a handful per
      * ride). The 5 s [REUSE_CACHED_FRESH_MS] window absorbs rapid retries so a
@@ -193,9 +187,8 @@ class LocationManager(
      * Call this when an alert is about to be sent so the location is as accurate as possible.
      *
      * **Reuses the cached fix without opening a new consumer if the last sample is less
-     * than [REUSE_CACHED_FRESH_MS] old.** The persistent stream started by [start] already
-     * keeps the cache near-realtime, so opening a fresh consumer just to read what we
-     * already have wastes a Karoo IPC round-trip and slows the emergency dispatch.
+     * than [REUSE_CACHED_FRESH_MS] old**: several alerts within seconds share one fix instead
+     * of each paying a Karoo IPC round-trip that slows the emergency dispatch.
      */
     suspend fun getFreshLocationLink(timeoutMs: Long = 5_000L): String? {
         val now = System.currentTimeMillis()
@@ -240,15 +233,15 @@ class LocationManager(
     }
 
     companion object {
-        /** How often the persistent collector stores a new GPS fix. 2 min = ~30 updates/h
-         *  instead of ~3600 — the wake-rate reduction motivates this whole class. */
-        private const val LOCATION_SAMPLE_MS = 2 * 60_000L
+        /** Pause between background GPS samples. Bounds how far behind the point where GPS was
+         *  lost the SOS fallback position can be, so do not stretch it to save battery. */
+        private const val LOCATION_SAMPLE_MS = 30_000L
 
         /** Reuse the cached fix without opening a new consumer if it's at most this old.
          *  Deliberately small (5 s, much less than [LOCATION_SAMPLE_MS]) so that
          *  [getFreshLocationLink] / [getFreshFix] almost always open a one-shot
          *  consumer — the message / geo-fence check contains a near-real-time fix,
-         *  not a sample that could be up to 2 min stale. The cache is just a
+         *  not a sample up to [LOCATION_SAMPLE_MS] stale. The cache is just a
          *  thundering-herd protection: rapid back-to-back emergencies firing
          *  within a few seconds, or a rider deliberately double-tapping a webhook
          *  field after a transient "no GPS" error — both fit inside 5 s. */
@@ -259,10 +252,9 @@ class LocationManager(
          *  an ancient position: a fix minutes old can place the rider hundreds of metres off,
          *  wrongly firing (or blocking) a geo-fenced webhook. Beyond this age the fallback
          *  returns null, which the caller treats as "no GPS fix yet" (blocks + tells the
-         *  rider) — the correct end-state when location can't be verified. One sample
-         *  interval + slack: tight enough to reject a real outage, loose enough to serve a
-         *  transient binder hiccup with the most recent persistent-collector sample. */
-        private const val MAX_FALLBACK_FIX_AGE_MS = LOCATION_SAMPLE_MS + 30_000L
+         *  rider) — the correct end-state when location can't be verified. Tight enough to reject a real outage, loose enough to serve a
+         *  transient binder hiccup with the most recent background sample. */
+        private const val MAX_FALLBACK_FIX_AGE_MS = 150_000L
     }
 
     /** The cached fix, but only if recent enough to trust for the geo-fence (see
