@@ -54,13 +54,16 @@ class PacingAlertTextTest {
     @Test fun `a steep descent says so, without minus signs`() {
         val d = PacingAlert(AlertSource.WALL, null, "WALL#r#13730", 0.25, 1.64, -24.0, null, null, null, false, avgGradePct = -16.0)
         val es = PacingAlertText.render(d, true); val en = PacingAlertText.render(d, false)
-        assertEquals("Bajada 24 % en 250 m", es.title); assertEquals("1640 m, media 16 %", es.detail)
-        assertEquals("24% descent in 250 m", en.title); assertEquals("1640 m, avg 16%", en.detail)
-        assertEquals("Rampa 24 % en 250 m", PacingAlertText.render(d.copy(blockGradePct = 24.0, avgGradePct = 16.0), true).title)
+        assertEquals("Bajada 24 %", es.title); assertEquals("En 250 m: 1640 m, media 16 %", es.detail)
+        assertEquals("24% descent", en.title); assertEquals("In 250 m: 1640 m, avg 16%", en.detail)
+        assertEquals("Rampa 24 %", PacingAlertText.render(d.copy(blockGradePct = 24.0, avgGradePct = 16.0), true).title)
     }
 
     @Test fun `every detail fits the 34 chars the device shows`() {
+        val wall = PacingAlert(AlertSource.WALL, null, "WALL#r#1", 0.6, 12.34, -24.0, null, null, null, false, avgGradePct = -16.0)
         val alerts = listOf(
+            wall, wall.copy(blockGradePct = 24.0, avgGradePct = 16.0), wall.copy(blockLenKm = null, avgGradePct = null),
+            wall.copy(blockGradePct = 24.0, blockLenKm = null, avgGradePct = null),
             conserve, conserve.copy(blockKm = 123.4, ceilingW = 1260), conserve.copy(ceilingW = null, blockKm = 99.9, blockLenKm = 25.3, blockGradePct = 12.4),
             conserve.copy(blockKm = null), conserve.copy(state = PacingState.HIGH_MARGIN, blockKm = 123.4, ceilingW = 1260),
             conserve.copy(state = PacingState.HIGH_MARGIN, ceilingW = null), conserve.copy(state = PacingState.KEEP),

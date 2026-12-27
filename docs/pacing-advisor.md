@@ -12,8 +12,8 @@ Every alert needs a **route loaded** on the Karoo. Without a trusted GPS fix, or
 | **High margin** (Margen alto) | A power meter |
 | **Recover before the climb** (Recupera antes de subir) | A power meter + FTP in your Karoo rider profile |
 | **Good moment to eat** (Buen momento para comer) | Carb tracking on (no power needed) |
-| **Steep ramp ahead** (Rampa X % en Y m) | Only the route (no sensor needed) |
-| **Steep descent ahead** (Bajada X % en Y m) | Only the route (no sensor needed) |
+| **Steep ramp ahead** (Rampa X %) | Only the route (no sensor needed) |
+| **Steep descent ahead** (Bajada X %) | Only the route (no sensor needed) |
 
 The HR-only estimate also needs **age and sex** (Carbs tab → Rider physiology) and your **weight** in the Karoo rider profile, and HR for at least 90 % of the moving time. With a power meter sending, the work always comes from power, never from HR.
 
@@ -41,8 +41,8 @@ With calibration logging on, KSafe also evaluates an ease-off cue **inside** a c
 | **Recover before the climb** (Recupera antes de subir) | W′ is low before a climb |
 | **Good moment to eat** (Buen momento para comer) | Fuel hint before a climb (when carb tracking is on) |
 | **Pace OK** (Ritmo correcto) | You are leaving conserve |
-| **Steep ramp ahead** (amber: "Rampa 19 % en 250 m" / "19% ramp in 250 m") | A steep ramp is about 30 s ahead: its steepest 50 m, and below its length and average grade |
-| **Steep descent ahead** (amber: "Bajada 19 % en 250 m" / "19% descent in 250 m") | The same for a steep descent |
+| **Steep ramp ahead** (indigo, rising-slope icon: "Rampa 19 %" / "19% ramp") | A steep ramp is about 30 s ahead. The title is its steepest 50 m; below, the distance to it, its length and average grade ("En 250 m: 400 m, media 14 %" / "In 250 m: 400 m, avg 14%") |
+| **Steep descent ahead** (teal, falling-slope icon: "Bajada 19 %" / "19% descent") | The same for a steep descent |
 
 Alerts are rare:
 - Pacing and W′ alerts keep at least 3 min from any other KSafe alert.

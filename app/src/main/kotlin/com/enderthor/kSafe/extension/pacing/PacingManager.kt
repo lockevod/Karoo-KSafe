@@ -78,6 +78,8 @@ class PacingManager(
     private var route: OnNavigationState.NavigationState.NavigatingRoute? = null       // loaded; null when not navigating
     private var projRoute: OnNavigationState.NavigationState.NavigatingRoute? = null   // owner of proj_finish_*; survives a nav flap
     private var path: PolylinePath? = null
+    /** The GPS fix is only ever projected onto [path]: without one, a position subscription is waste. */
+    val needsLocation: Boolean get() = path != null
     private var profile: ElevationProfile? = null
     private var climbs: List<ClimbSeg> = emptyList()
     /** Karoo climbs of the current route geometry, passed ones kept (see [mergeKarooClimbs]). */

@@ -118,6 +118,21 @@ class KSafePacingFakeKarooTest {
     }
 
     @Test
+    fun `ramp and descent warnings have their own colour and icon`() {
+        ksafe.seed(KSafeConfig(updateCheckEnabled = false, pacingEnabled = true))
+        ksafe.startExtension()
+        val ext = KSafeExtension.getInstance()!!
+        val ramp = PacingAlert(AlertSource.WALL, null, "WALL#r#1000", 0.25, 0.4, 19.0, null, null, null, false, avgGradePct = 14.0)
+
+        assertTrue(ext.dispatchPacingAlert(ramp))
+        assertTrue(ext.dispatchPacingAlert(ramp.copy(key = "WALL#r#2000", blockGradePct = -19.0, avgGradePct = -14.0)))
+
+        val shown = karoo.system.effectsOf<InRideAlert>().filter { it.id.startsWith("ksafe-pacing-") }
+        assertEquals(listOf(R.color.pacing_ramp to R.drawable.ic_ramp, R.color.pacing_descent to R.drawable.ic_descent),
+            shown.map { it.backgroundColor to it.icon })
+    }
+
+    @Test
     fun `only a rider-visible incident gates pacing`() {
         ksafe.seed(KSafeConfig(updateCheckEnabled = false, pacingEnabled = true))
         ksafe.startExtension()
@@ -153,7 +168,7 @@ class KSafePacingFakeKarooTest {
         val ext = KSafeExtension.getInstance()!!
         ksafe.tap(FieldTapReceiver.ACTION_SOS)
         RobolectricPump.advanceBy(6.seconds)
-        karoo.awaitValue { karoo.system.httpRequests.firstOrNull() }        // first attempt failed: backoff running
+        ksafe.awaitRequest()        // first attempt failed: backoff running
         ksafe.settleUntil(30.seconds) { true.takeIf { EmergencyManager.uiState.value.status == EmergencyStatus.IDLE } }
         assertEquals("the retry is still pending", 1, karoo.system.httpRequests.size)
 

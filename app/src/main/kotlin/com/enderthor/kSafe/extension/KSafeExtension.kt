@@ -61,6 +61,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -1353,16 +1354,35 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
         val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, t -> Timber.e(t, "Pacing collector failed") }
         pacingCollectorsJob = launch(handler) {
             kotlinx.coroutines.supervisorScope {
+                // GPS only while a route is loaded (see PacingManager.needsLocation). Seeded from the
+                // manager: a mid-ride restart keeps its route.
+                val needsLocation = kotlinx.coroutines.flow.MutableStateFlow(pacingManager.needsLocation)
                 launch {
-                    karooSystem.streamNavigationState().collect { pacingManager.onNavigation(it.state) }
+                    karooSystem.streamNavigationState().collect {
+                        pacingManager.onNavigation(it.state)
+                        needsLocation.value = pacingManager.needsLocation
+                    }
                 }
                 launch {
-                    karooSystem.streamDataFlow(io.hammerhead.karooext.models.DataType.Type.LOCATION).collect { st ->
-                        val s = st as? io.hammerhead.karooext.models.StreamState.Streaming ?: return@collect
-                        val v = s.dataPoint.values
-                        val lat = v[io.hammerhead.karooext.models.DataType.Field.LOC_LATITUDE] ?: return@collect
-                        val lng = v[io.hammerhead.karooext.models.DataType.Field.LOC_LONGITUDE] ?: return@collect
-                        pacingManager.onLocation(lat, lng, v[io.hammerhead.karooext.models.DataType.Field.LOC_ACCURACY])
+                    needsLocation.collectLatest { needed ->
+                        // Subscribing can throw while the Karoo service is rebinding: retry, or the rest
+                        // of the ride has no position.
+                        while (needed) {
+                            try {
+                                karooSystem.streamDataFlow(io.hammerhead.karooext.models.DataType.Type.LOCATION).collect { st ->
+                                    val s = st as? io.hammerhead.karooext.models.StreamState.Streaming ?: return@collect
+                                    val v = s.dataPoint.values
+                                    val lat = v[io.hammerhead.karooext.models.DataType.Field.LOC_LATITUDE] ?: return@collect
+                                    val lng = v[io.hammerhead.karooext.models.DataType.Field.LOC_LONGITUDE] ?: return@collect
+                                    pacingManager.onLocation(lat, lng, v[io.hammerhead.karooext.models.DataType.Field.LOC_ACCURACY])
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Pacing location stream threw — retrying")
+                            }
+                            kotlinx.coroutines.delay(5_000L)
+                        }
                     }
                 }
                 launch { carbsTracker.statusFlow.collect { pacingManager.onCarbStatus(it) } }
@@ -2732,7 +2752,7 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
                 // location would still be misclassified.
                 //
                 // G9 — use `getFreshFix(3_000L)` instead of `currentFix()`. The
-                // persistent collector sample-rate is 2 min, so a rider who has just
+                // background sampler runs every 30 s, so a rider who has just
                 // arrived at the target would otherwise hit a stale cache and see
                 // "Blocked — 200-400 m away" until the next sample tick. The fresh
                 // fetch reuses the cached fix when it's < 5 s old (rapid double-tap)
@@ -2847,7 +2867,10 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
         if (emergencyActive() || emergencyManager.alertJobActive()) return false
         return runCatching {
             val t = com.enderthor.kSafe.extension.pacing.PacingAlertText.render(a, es = getString(R.string.pacing_alert_lang) == "es")
-            val bg = if (a.source == com.enderthor.kSafe.extension.pacing.AlertSource.WALL) R.color.pacing_amber else when (a.state) {
+            val wall = a.source == com.enderthor.kSafe.extension.pacing.AlertSource.WALL
+            val down = (a.blockGradePct ?: 0.0) < 0
+            val icon = if (!wall) R.drawable.ic_ksafe else if (down) R.drawable.ic_descent else R.drawable.ic_ramp
+            val bg = if (wall) (if (down) R.color.pacing_descent else R.color.pacing_ramp) else when (a.state) {
                 com.enderthor.kSafe.extension.pacing.PacingState.CONSERVE -> R.color.pacing_amber
                 com.enderthor.kSafe.extension.pacing.PacingState.HIGH_MARGIN -> R.color.pacing_green
                 else -> R.color.pacing_blue
@@ -2855,7 +2878,7 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
             karooSystem.dispatch(InRideAlert(
                 // Unique per fire: re-dispatching a tracked id can crash the ride app.
                 id = "ksafe-pacing-${a.key}-${System.currentTimeMillis()}",
-                icon = R.drawable.ic_ksafe, title = t.title, detail = t.detail,
+                icon = icon, title = t.title, detail = t.detail,
                 autoDismissMs = 12_000L, backgroundColor = bg, textColor = R.color.pacing_text,
             ))
             // SDK beep (respects the Karoo mute), not the HAL bypass: pacing is advice, not an emergency.

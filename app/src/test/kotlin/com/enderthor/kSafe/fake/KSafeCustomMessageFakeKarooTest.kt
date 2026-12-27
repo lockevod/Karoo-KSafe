@@ -50,7 +50,7 @@ class KSafeCustomMessageFakeKarooTest {
 
         ksafe.tap(FieldTapReceiver.ACTION_CUSTOM_MESSAGE)
 
-        val request = karoo.awaitValue { karoo.system.httpRequests.firstOrNull() }
+        val request = ksafe.awaitRequest()
         assertEquals("POST", request.method)
         assertEquals("https://ntfy.sh/ksafe-topic", request.url)
         assertEquals(
