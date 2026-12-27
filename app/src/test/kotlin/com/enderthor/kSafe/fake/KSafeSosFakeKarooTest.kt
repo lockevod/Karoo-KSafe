@@ -72,7 +72,7 @@ class KSafeSosFakeKarooTest {
         assertTrue("nothing may be sent before the countdown ends", karoo.system.httpRequests.isEmpty())
 
         RobolectricPump.advanceBy(2.seconds)
-        val request = karoo.awaitValue { karoo.system.httpRequests.firstOrNull() }
+        val request = ksafe.awaitRequest()
         assertEquals("POST", request.method)
         assertEquals("https://ntfy.sh/ksafe-topic", request.url)
         assertEquals("KSafe Emergency", request.headers["Title"])
@@ -115,7 +115,7 @@ class KSafeSosFakeKarooTest {
         // The first attempt waits on real IO (ALERTING persist, sender config read), so wait for
         // it in real time; a looper-bounded settleUntil runs out early on a busy JVM.
         RobolectricPump.advanceBy(6.seconds)
-        karoo.awaitValue { karoo.system.httpRequests.firstOrNull() }
+        ksafe.awaitRequest()
         assertEquals("only one attempt before the backoff", 1, karoo.system.httpRequests.size)
         ksafe.settle(30.seconds)
         assertEquals("no immediate retry", 1, karoo.system.httpRequests.size)

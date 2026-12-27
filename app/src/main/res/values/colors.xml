@@ -21,5 +21,8 @@
     <color name="pacing_amber">#FFE65100</color>
     <color name="pacing_green">#FF2E7D32</color>
     <color name="pacing_blue">#FF1565C0</color>
+    <!-- Terrain warnings: outside the fueling palette and the alert colours, so they are never mistaken for another alert -->
+    <color name="pacing_ramp">#FF311B92</color>
+    <color name="pacing_descent">#FF006064</color>
     <color name="pacing_text">#FFFFFFFF</color>
 </resources>

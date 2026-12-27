@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import com.enderthor.kSafe.extension.util.Clock
@@ -317,14 +318,16 @@ fun KarooSystemService.streamRide(): Flow<RideState> = callbackFlow {
     awaitClose { removeConsumer(listenerId) }
 }.retryKarooStream("RIDE_STATE", StreamPolicy.CRITICAL)
 
-fun KarooSystemService.streamLocation(): Flow<OnLocationChanged> = callbackFlow {
+/** Positions numbered within each SDK subscription, so the count restarts when a lost one is retried.
+ *  Number 0 may be an old position replayed by the Karoo on subscribe. */
+fun KarooSystemService.streamLocation(): Flow<IndexedValue<OnLocationChanged>> = callbackFlow {
     val listenerId = addConsumer<OnLocationChanged>(
         onError = { close(KarooStreamEnded.Error(it)) },
         onComplete = { close(KarooStreamEnded.Complete()) },
         onEvent = { trySend(it) },
     )
     awaitClose { removeConsumer(listenerId) }
-}.retryKarooStream("LOCATION", StreamPolicy.CRITICAL)
+}.withIndex().retryKarooStream("LOCATION", StreamPolicy.CRITICAL)
 
 fun KarooSystemService.streamUserProfile(): Flow<UserProfile> = callbackFlow {
     val listenerId = addConsumer<UserProfile>(

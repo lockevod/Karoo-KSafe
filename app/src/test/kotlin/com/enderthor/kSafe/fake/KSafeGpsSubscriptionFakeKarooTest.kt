@@ -57,6 +57,24 @@ class KSafeGpsSubscriptionFakeKarooTest {
     }
 
     @Test
+    fun `a second replay after a lost subscription is not taken for a live fix`() {
+        ksafe.seed(KSafeConfig(updateCheckEnabled = false))
+        karoo.system.setLocation(60.17, 24.94)
+        ksafe.startExtension()
+        ksafe.settleUntil(40.seconds) { true.takeIf { cached() == 60.17 to 24.94 } }
+
+        val first = locationConsumerId()
+        assertTrue(karoo.system.completeConsumer(first))
+        // Longer than the resubscription delay, shorter than the 30 s to the next sample.
+        ksafe.settle(15.seconds)
+        assertTrue("the second replay ended the sample", samplerSubscribed())
+        assertTrue("never resubscribed", locationConsumerId() != first)
+    }
+
+    private fun locationConsumerId() =
+        karoo.system.consumerIds[karoo.system.consumerParams.indexOf(OnLocationChanged.Params)]
+
+    @Test
     fun `without GPS the sampler keeps waiting and takes the first fix that appears`() {
         ksafe.seed(KSafeConfig(updateCheckEnabled = false))
         ksafe.startExtension()

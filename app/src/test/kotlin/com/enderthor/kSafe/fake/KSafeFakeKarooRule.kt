@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import org.junit.rules.ExternalResource
 
@@ -73,6 +74,13 @@ class KSafeFakeKarooRule(val karoo: FakeKarooRule) : ExternalResource() {
             elapsed += step
         }
         return done() ?: error("not reached within $limit of looper time:\n${karoo.system.describe()}")
+    }
+
+    /** First HTTP request. Waits in real time (the send does real IO) while moving looper time too:
+     *  with only a replayed position, the alert first waits 2 s on the looper for a live one. */
+    fun awaitRequest() = karoo.awaitValue {
+        RobolectricPump.advanceBy(100.milliseconds)
+        karoo.system.httpRequests.firstOrNull()
     }
 
     private fun awaitWriteBarrier() {

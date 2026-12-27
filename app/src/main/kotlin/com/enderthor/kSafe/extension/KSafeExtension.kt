@@ -1365,13 +1365,23 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
                 }
                 launch {
                     needsLocation.collectLatest { needed ->
-                        if (!needed) return@collectLatest
-                        karooSystem.streamDataFlow(io.hammerhead.karooext.models.DataType.Type.LOCATION).collect { st ->
-                            val s = st as? io.hammerhead.karooext.models.StreamState.Streaming ?: return@collect
-                            val v = s.dataPoint.values
-                            val lat = v[io.hammerhead.karooext.models.DataType.Field.LOC_LATITUDE] ?: return@collect
-                            val lng = v[io.hammerhead.karooext.models.DataType.Field.LOC_LONGITUDE] ?: return@collect
-                            pacingManager.onLocation(lat, lng, v[io.hammerhead.karooext.models.DataType.Field.LOC_ACCURACY])
+                        // Subscribing can throw while the Karoo service is rebinding: retry, or the rest
+                        // of the ride has no position.
+                        while (needed) {
+                            try {
+                                karooSystem.streamDataFlow(io.hammerhead.karooext.models.DataType.Type.LOCATION).collect { st ->
+                                    val s = st as? io.hammerhead.karooext.models.StreamState.Streaming ?: return@collect
+                                    val v = s.dataPoint.values
+                                    val lat = v[io.hammerhead.karooext.models.DataType.Field.LOC_LATITUDE] ?: return@collect
+                                    val lng = v[io.hammerhead.karooext.models.DataType.Field.LOC_LONGITUDE] ?: return@collect
+                                    pacingManager.onLocation(lat, lng, v[io.hammerhead.karooext.models.DataType.Field.LOC_ACCURACY])
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.e(e, "Pacing location stream threw — retrying")
+                            }
+                            kotlinx.coroutines.delay(5_000L)
                         }
                     }
                 }
@@ -2857,7 +2867,10 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
         if (emergencyActive() || emergencyManager.alertJobActive()) return false
         return runCatching {
             val t = com.enderthor.kSafe.extension.pacing.PacingAlertText.render(a, es = getString(R.string.pacing_alert_lang) == "es")
-            val bg = if (a.source == com.enderthor.kSafe.extension.pacing.AlertSource.WALL) R.color.pacing_amber else when (a.state) {
+            val wall = a.source == com.enderthor.kSafe.extension.pacing.AlertSource.WALL
+            val down = (a.blockGradePct ?: 0.0) < 0
+            val icon = if (!wall) R.drawable.ic_ksafe else if (down) R.drawable.ic_descent else R.drawable.ic_ramp
+            val bg = if (wall) (if (down) R.color.pacing_descent else R.color.pacing_ramp) else when (a.state) {
                 com.enderthor.kSafe.extension.pacing.PacingState.CONSERVE -> R.color.pacing_amber
                 com.enderthor.kSafe.extension.pacing.PacingState.HIGH_MARGIN -> R.color.pacing_green
                 else -> R.color.pacing_blue
@@ -2865,7 +2878,7 @@ class KSafeExtension : KarooExtension("ksafe", BuildConfig.VERSION_NAME), Corout
             karooSystem.dispatch(InRideAlert(
                 // Unique per fire: re-dispatching a tracked id can crash the ride app.
                 id = "ksafe-pacing-${a.key}-${System.currentTimeMillis()}",
-                icon = R.drawable.ic_ksafe, title = t.title, detail = t.detail,
+                icon = icon, title = t.title, detail = t.detail,
                 autoDismissMs = 12_000L, backgroundColor = bg, textColor = R.color.pacing_text,
             ))
             // SDK beep (respects the Karoo mute), not the HAL bypass: pacing is advice, not an emergency.

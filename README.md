@@ -228,7 +228,7 @@ You can override min-speed manually after picking a preset (`0` disables the spe
 
 ## Webhooks
 
-The two webhook slots fire any HTTP endpoint (GET or POST) through the Karoo network bridge — same path used for emergency alerts, works over Bluetooth tether. Each slot supports an optional **geo-fence** (only fire near a configured location) and an optional **on-screen ride alert** so you notice accidental presses.
+The two webhook slots fire any HTTP endpoint (GET or POST) through the Karoo network bridge — same path used for emergency alerts, works over Bluetooth tether. Each slot supports an optional **geo-fence** (only fire near a configured location; it needs a live GPS position from the last 2.5 minutes, otherwise it stays blocked) and an optional **on-screen ride alert** so you notice accidental presses.
 
 📘 Copy-paste recipes for Home Assistant, Shelly (local + cloud), ntfy, IFTTT, n8n / Make: [docs/webhooks-cookbook.md](docs/webhooks-cookbook.md).
 

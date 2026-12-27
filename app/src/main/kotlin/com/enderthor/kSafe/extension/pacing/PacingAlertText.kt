@@ -26,14 +26,16 @@ object PacingAlertText {
                 val down = (a.blockGradePct ?: 0.0) < 0
                 val g = a.blockGradePct?.let { abs(it).roundToInt() }
                 val inM = a.blockKm?.let { (it * 100).roundToInt() * 10 }   // nearest 10 m
+                // Short title (the device cut "Bajada 24 % en 250 m"); the distance opens the detail.
                 val title = when {
-                    g == null -> if (es) "Rampa dura delante" else "Steep ramp ahead"
-                    inM == null -> if (es) "${if (down) "Bajada" else "Rampa"} $g % delante" else "$g% ${if (down) "descent" else "ramp"} ahead"
-                    else -> if (es) "${if (down) "Bajada" else "Rampa"} $g % en $inM m" else "$g% ${if (down) "descent" else "ramp"} in $inM m"
+                    g == null -> if (es) (if (down) "Bajada fuerte" else "Rampa dura") else if (down) "Steep descent" else "Steep ramp"
+                    else -> if (es) "${if (down) "Bajada" else "Rampa"} $g %" else "$g% ${if (down) "descent" else "ramp"}"
                 }
+                val dist = inM?.let { if (es) "En $it m" else "In $it m" }
                 val len = a.blockLenKm?.let { "${(it * 1000).roundToInt()} m" }
                 val avg = a.avgGradePct?.let { abs(it).roundToInt() }?.let { if (es) "media $it %" else "avg $it%" }
-                title to (listOfNotNull(len, avg).joinToString(", ").ifEmpty { if (down) (if (es) "Frena antes" else "Brake early") else if (es) "Mete desarrollo" else "Shift down" })
+                val what = listOfNotNull(len, avg).joinToString(", ").ifEmpty { if (down) (if (es) "frena antes" else "brake early") else if (es) "mete desarrollo" else "shift down" }
+                title to listOfNotNull(dist, what).joinToString(": ")
             }
             a.source == AlertSource.FUEL_HINT -> {
                 val g = a.grams
